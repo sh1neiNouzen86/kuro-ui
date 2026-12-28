@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1060" viewBox="0 0 1600 1060" font-family="Segoe UI, Inter, sans-serif">
+  <!-- Canvas Backdrop -->
+  <rect id="sheet_bg" width="1600" height="1060" fill="#0E0E10"/>
+
+  <!-- Header -->
+  <g id="sheet_header" transform="translate(56, 52)">
+    <text x="0" y="0" fill="#FFFFFF" font-size="26" font-weight="300">Brand Identity &amp; App Icon System</text>
+    <text x="0" y="24" fill="#8A8A8A" font-size="13">kuro-ui · Omatsuri · Akko Deck — Editable Penpot Vector Artboards (Dark / Light / Wordmarks / Scale Checks)</text>
+    <line x1="0" y1="42" x2="1488" y2="42" stroke="#262629" stroke-width="1"/>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- ROW 1: PRIMARY DARK APP ICONS (256x256)                                -->
+  <!-- ====================================================================== -->
+  <g id="row_01_dark_icons" transform="translate(56, 126)">
+    <text x="0" y="0" fill="#8A8A8A" font-size="11" font-weight="600" letter-spacing="1.2">01 · PRIMARY MARKS (DARK / FLUENT SUMI)</text>
+
+    <!-- CARD 1: KURO-UI -->
+    <g id="artboard_kuro_ui_dark" transform="translate(0, 18)">
+      <rect width="472" height="360" rx="6" fill="#161618" stroke="#2A2A2E" stroke-width="1"/>
+      <g id="kuro_ui_mark_dark" transform="translate(108, 34)">
+        <rect x="16" y="16" width="224" height="224" rx="36" fill="#171717"/>
+        <path d="M 52 16 L 84 16 L 84 240 L 52 240 A 36 36 0 0 1 16 204 L 16 52 A 36 36 0 0 1 52 16 Z" fill="#232323"/>
+        <path d="M 84 16 L 84 240" fill="none" stroke="#363636" stroke-width="2"/>
+        <rect x="38" y="54" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+        <rect x="38" y="63" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+        <rect x="38" y="72" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+        <rect x="22" y="102" width="8" height="44" rx="4" fill="#0078D4"/>
+        <rect x="38" y="114" width="32" height="20" rx="4" fill="#323232"/>
+        <rect x="38" y="152" width="28" height="8" rx="3" fill="#3A3A3A"/>
+        <rect x="38" y="176" width="22" height="8" rx="3" fill="#323232"/>
+        <path d="M 122 68 L 122 188 M 196 72 L 132 130 M 146 118 L 198 186" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="square"/>
+        <rect x="17" y="17" width="222" height="222" rx="35" fill="none" stroke="#3C3C3C" stroke-width="2"/>
+      </g>
+      <text x="236" y="320" fill="#FFFFFF" font-size="16" font-weight="600" text-anchor="middle">kuro-ui</text>
+      <text x="236" y="340" fill="#8A8A8A" font-size="12" text-anchor="middle">Acrylic NavView Rail + Architectural K</text>
+    </g>
+
+    <!-- CARD 2: OMATSURI -->
+    <g id="artboard_omatsuri_dark" transform="translate(508, 18)">
+      <rect width="472" height="360" rx="6" fill="#161618" stroke="#2A2A2E" stroke-width="1"/>
+      <g id="omatsuri_mark_dark" transform="translate(108, 34)">
+        <rect x="16" y="16" width="224" height="224" rx="44" fill="#141211" stroke="#322C28" stroke-width="2"/>
+        <path
+          d="M 100 100 L 100 76 A 24 24 0 1 0 76 100 L 180 100 A 24 24 0 1 0 156 76 L 156 180 A 24 24 0 1 0 180 156 L 76 156 A 24 24 0 1 0 100 180 Z"
+          fill="none" stroke="#F2ECE4" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+        <rect x="114" y="114" width="28" height="28" rx="5" fill="#D94A2E"/>
+      </g>
+      <text x="236" y="320" fill="#FFFFFF" font-size="16" font-weight="600" text-anchor="middle">Omatsuri</text>
+      <text x="236" y="340" fill="#8A8A8A" font-size="12" text-anchor="middle">Geometric Command Knot + Vermilion Hanko Seal</text>
+    </g>
+
+    <!-- CARD 3: AKKO-DECK -->
+    <g id="artboard_akko_deck_dark" transform="translate(1016, 18)">
+      <rect width="472" height="360" rx="6" fill="#161618" stroke="#2A2A2E" stroke-width="1"/>
+      <g id="akko_deck_mark_dark" transform="translate(108, 34)">
+        <rect x="16" y="16" width="224" height="224" rx="36" fill="#17191E" stroke="#303540" stroke-width="2"/>
+        <rect x="46" y="46" width="76" height="76" rx="14" fill="#232730" stroke="#3A404D" stroke-width="2"/>
+        <rect x="56" y="54" width="56" height="54" rx="8" fill="#2B303B"/>
+        <circle cx="68" cy="66" r="3.5" fill="#6D7688"/>
+        <rect x="134" y="46" width="76" height="76" rx="14" fill="#005EA8" stroke="#4CC2FF" stroke-width="2.5"/>
+        <rect x="144" y="54" width="56" height="54" rx="8" fill="#0078D4"/>
+        <rect x="156" y="77" width="32" height="7" rx="3.5" fill="#FFFFFF"/>
+        <rect x="46" y="134" width="76" height="76" rx="14" fill="#232730" stroke="#3A404D" stroke-width="2"/>
+        <rect x="56" y="142" width="56" height="54" rx="8" fill="#2B303B"/>
+        <rect x="68" y="166" width="20" height="5" rx="2.5" fill="#6D7688"/>
+        <rect x="134" y="134" width="76" height="76" rx="14" fill="#232730" stroke="#3A404D" stroke-width="2"/>
+        <rect x="144" y="142" width="56" height="54" rx="8" fill="#2B303B"/>
+        <path d="M 166 158 L 179 169 L 166 180" fill="none" stroke="#DCE2EC" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <text x="236" y="320" fill="#FFFFFF" font-size="16" font-weight="600" text-anchor="middle">Akko Deck</text>
+      <text x="236" y="340" fill="#8A8A8A" font-size="12" text-anchor="middle">2×2 Sculpted PBT Pad Matrix + Active HID Key</text>
+    </g>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- ROW 2: LIGHT / WASHI VARIANTS + HORIZONTAL WORDMARKS                   -->
+  <!-- ====================================================================== -->
+  <g id="row_02_light_and_wordmarks" transform="translate(56, 540)">
+    <text x="0" y="0" fill="#8A8A8A" font-size="11" font-weight="600" letter-spacing="1.2">02 · LIGHT / WASHI VARIANTS &amp; HORIZONTAL LOCKUPS</text>
+
+    <!-- LIGHT KURO-UI -->
+    <g id="artboard_kuro_ui_light" transform="translate(0, 18)">
+      <rect width="472" height="220" rx="6" fill="#F4F4F6" stroke="#D8D8DC" stroke-width="1"/>
+      <g transform="translate(28, 46) scale(0.5)">
+        <rect x="16" y="16" width="224" height="224" rx="36" fill="#FFFFFF"/>
+        <path d="M 52 16 L 84 16 L 84 240 L 52 240 A 36 36 0 0 1 16 204 L 16 52 A 36 36 0 0 1 52 16 Z" fill="#EAEAEA"/>
+        <path d="M 84 16 L 84 240" fill="none" stroke="#D2D2D2" stroke-width="2"/>
+        <rect x="22" y="102" width="8" height="44" rx="4" fill="#0078D4"/>
+        <rect x="38" y="114" width="32" height="20" rx="4" fill="#DCDCDC"/>
+        <path d="M 122 68 L 122 188 M 196 72 L 132 130 M 146 118 L 198 186" fill="none" stroke="#141414" stroke-width="18" stroke-linecap="square"/>
+        <rect x="17" y="17" width="222" height="222" rx="35" fill="none" stroke="#C8C8C8" stroke-width="2"/>
+      </g>
+      <text x="176" y="110" fill="#141414" font-size="30" font-weight="600">kuro-ui</text>
+      <text x="176" y="134" fill="#5A5A5A" font-size="13">Direct2D Adaptive Backbone</text>
+    </g>
+
+    <!-- LIGHT OMATSURI (WASHI) -->
+    <g id="artboard_omatsuri_light" transform="translate(508, 18)">
+      <rect width="472" height="220" rx="6" fill="#F8F6F1" stroke="#DFD9CD" stroke-width="1"/>
+      <g transform="translate(28, 46) scale(0.5)">
+        <rect x="16" y="16" width="224" height="224" rx="44" fill="#FFFFFF" stroke="#D8D2C5" stroke-width="3"/>
+        <path
+          d="M 100 100 L 100 76 A 24 24 0 1 0 76 100 L 180 100 A 24 24 0 1 0 156 76 L 156 180 A 24 24 0 1 0 180 156 L 76 156 A 24 24 0 1 0 100 180 Z"
+          fill="none" stroke="#1B1917" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+        <rect x="114" y="114" width="28" height="28" rx="5" fill="#C4381E"/>
+      </g>
+      <text x="176" y="110" fill="#1B1917" font-size="30" font-weight="600">Omatsuri</text>
+      <text x="176" y="134" fill="#635D54" font-size="13">macOS Workflow for Windows</text>
+    </g>
+
+    <!-- LIGHT AKKO-DECK -->
+    <g id="artboard_akko_deck_light" transform="translate(1016, 18)">
+      <rect width="472" height="220" rx="6" fill="#F4F5F7" stroke="#D5D8E0" stroke-width="1"/>
+      <g transform="translate(28, 46) scale(0.5)">
+        <rect x="16" y="16" width="224" height="224" rx="36" fill="#FFFFFF" stroke="#CFD4DE" stroke-width="3"/>
+        <rect x="46" y="46" width="76" height="76" rx="14" fill="#E8EBF0" stroke="#C5CBD6" stroke-width="2"/>
+        <rect x="56" y="54" width="56" height="54" rx="8" fill="#F5F7FA"/>
+        <rect x="134" y="46" width="76" height="76" rx="14" fill="#0067B8" stroke="#0078D4" stroke-width="2"/>
+        <rect x="144" y="54" width="56" height="54" rx="8" fill="#0078D4"/>
+        <rect x="156" y="77" width="32" height="7" rx="3.5" fill="#FFFFFF"/>
+        <rect x="46" y="134" width="76" height="76" rx="14" fill="#E8EBF0" stroke="#C5CBD6" stroke-width="2"/>
+        <rect x="56" y="142" width="56" height="54" rx="8" fill="#F5F7FA"/>
+        <rect x="134" y="134" width="76" height="76" rx="14" fill="#E8EBF0" stroke="#C5CBD6" stroke-width="2"/>
+        <rect x="144" y="142" width="56" height="54" rx="8" fill="#F5F7FA"/>
+        <path d="M 166 158 L 179 169 L 166 180" fill="none" stroke="#1E232B" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <text x="176" y="110" fill="#17191E" font-size="30" font-weight="600">Akko Deck</text>
+      <text x="176" y="134" fill="#5A6170" font-size="13">Firmware Shortcuts &amp; Live HID</text>
+    </g>
+  </g>
+
+  <!-- ====================================================================== -->
+  <!-- ROW 3: TASKBAR / TRAY SCALE CHECK (64px / 32px / 16px) & PALETTE       -->
+  <!-- ====================================================================== -->
+  <g id="row_03_scale_and_tokens" transform="translate(56, 816)">
+    <text x="0" y="0" fill="#8A8A8A" font-size="11" font-weight="600" letter-spacing="1.2">03 · SYSTEM TRAY &amp; TASKBAR LEGIBILITY (64 / 32 / 16PX) &amp; BRAND PALETTE</text>
+    <rect x="0" y="18" width="1488" height="176" rx="6" fill="#161618" stroke="#2A2A2E" stroke-width="1"/>
+
+    <!-- Monochrome Tray Glyphs (Crisp 16/32/64 checks) -->
+    <g id="scale_kuro" transform="translate(42, 56)">
+      <g transform="scale(0.25)"><rect x="16" y="16" width="224" height="224" rx="36" fill="#171717" stroke="#3C3C3C" stroke-width="6"/><rect x="22" y="102" width="10" height="44" rx="5" fill="#0078D4"/><path d="M122 68 V188 M196 72 L132 130 M146 118 L198 186" stroke="#FFF" stroke-width="20" fill="none" stroke-linecap="square"/></g>
+      <g transform="translate(84, 16) scale(0.125)"><rect x="16" y="16" width="224" height="224" rx="36" fill="#171717" stroke="#3C3C3C" stroke-width="10"/><rect x="22" y="102" width="14" height="48" rx="6" fill="#0078D4"/><path d="M122 68 V188 M196 72 L132 130 M146 118 L198 186" stroke="#FFF" stroke-width="24" fill="none" stroke-linecap="square"/></g>
+      <text x="0" y="96" fill="#8A8A8A" font-size="11.5">kuro-ui (64px / 32px)</text>
+    </g>
+
+    <g id="scale_omatsuri" transform="translate(290, 56)">
+      <g transform="scale(0.25)"><rect x="16" y="16" width="224" height="224" rx="44" fill="#141211" stroke="#322C28" stroke-width="6"/><path d="M 100 100 L 100 76 A 24 24 0 1 0 76 100 L 180 100 A 24 24 0 1 0 156 76 L 156 180 A 24 24 0 1 0 180 156 L 76 156 A 24 24 0 1 0 100 180 Z" fill="none" stroke="#F2ECE4" stroke-width="18"/><rect x="114" y="114" width="28" height="28" rx="5" fill="#D94A2E"/></g>
+      <g transform="translate(84, 16) scale(0.125)"><rect x="16" y="16" width="224" height="224" rx="44" fill="#141211" stroke="#322C28" stroke-width="10"/><path d="M 100 100 L 100 76 A 24 24 0 1 0 76 100 L 180 100 A 24 24 0 1 0 156 76 L 156 180 A 24 24 0 1 0 180 156 L 76 156 A 24 24 0 1 0 100 180 Z" fill="none" stroke="#F2ECE4" stroke-width="22"/><rect x="110" y="110" width="36" height="36" rx="6" fill="#D94A2E"/></g>
+      <text x="0" y="96" fill="#8A8A8A" font-size="11.5">Omatsuri (64px / 32px)</text>
+    </g>
+
+    <g id="scale_akko" transform="translate(540, 56)">
+      <g transform="scale(0.25)"><rect x="16" y="16" width="224" height="224" rx="36" fill="#17191E" stroke="#303540" stroke-width="6"/><rect x="46" y="46" width="76" height="76" rx="14" fill="#2B303B"/><rect x="134" y="46" width="76" height="76" rx="14" fill="#0078D4"/><rect x="46" y="134" width="76" height="76" rx="14" fill="#2B303B"/><rect x="134" y="134" width="76" height="76" rx="14" fill="#2B303B"/></g>
+      <g transform="translate(84, 16) scale(0.125)"><rect x="16" y="16" width="224" height="224" rx="36" fill="#17191E" stroke="#303540" stroke-width="10"/><rect x="44" y="44" width="78" height="78" rx="14" fill="#323845"/><rect x="134" y="44" width="78" height="78" rx="14" fill="#0078D4"/><rect x="44" y="134" width="78" height="78" rx="14" fill="#323845"/><rect x="134" y="134" width="78" height="78" rx="14" fill="#323845"/></g>
+      <text x="0" y="96" fill="#8A8A8A" font-size="11.5">Akko Deck (64px / 32px)</text>
+    </g>
+
+    <!-- Brand Color Swatches -->
+    <g id="brand_swatches" transform="translate(840, 56)">
+      <rect x="0" y="0" width="96" height="56" rx="4" fill="#171717" stroke="#323232"/><text x="0" y="74" fill="#C2C2C2" font-size="11" font-family="Consolas">#171717</text><text x="0" y="90" fill="#777" font-size="10.5">Fluent Canvas</text>
+      <rect x="116" y="0" width="96" height="56" rx="4" fill="#0078D4"/><text x="116" y="74" fill="#C2C2C2" font-size="11" font-family="Consolas">#0078D4</text><text x="116" y="90" fill="#777" font-size="10.5">Fluent Azure</text>
+      <rect x="232" y="0" width="96" height="56" rx="4" fill="#D94A2E"/><text x="232" y="74" fill="#C2C2C2" font-size="11" font-family="Consolas">#D94A2E</text><text x="232" y="90" fill="#777" font-size="10.5">Torii Hanko</text>
+      <rect x="348" y="0" width="96" height="56" rx="4" fill="#F8F6F1" stroke="#323232"/><text x="348" y="74" fill="#C2C2C2" font-size="11" font-family="Consolas">#F8F6F1</text><text x="348" y="90" fill="#777" font-size="10.5">Washi Paper</text>
+      <rect x="464" y="0" width="96" height="56" rx="4" fill="#4CC2FF"/><text x="464" y="74" fill="#C2C2C2" font-size="11" font-family="Consolas">#4CC2FF</text><text x="464" y="90" fill="#777" font-size="10.5">Deck Active</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <g id="kuro_ui_logo">
+    <!-- Base Frame -->
+    <rect id="kuro_bg" x="16" y="16" width="224" height="224" rx="36" fill="#171717"/>
+    <!-- Left Acrylic NavView Rail (pure clip-free path with editable Penpot anchors) -->
+    <path id="kuro_acrylic_rail"
+      d="M 52 16 L 84 16 L 84 240 L 52 240 A 36 36 0 0 1 16 204 L 16 52 A 36 36 0 0 1 52 16 Z"
+      fill="#232323"/>
+    <path id="kuro_rail_divider" d="M 84 16 L 84 240" fill="none" stroke="#363636" stroke-width="2"/>
+    <!-- Nav Skeleton Indicators -->
+    <rect id="kuro_ham_1" x="38" y="54" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+    <rect id="kuro_ham_2" x="38" y="63" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+    <rect id="kuro_ham_3" x="38" y="72" width="24" height="3" rx="1.5" fill="#7A7A7A"/>
+    <!-- Active Fluent 3px Accent Pill -->
+    <rect id="kuro_accent_pill" x="22" y="102" width="8" height="44" rx="4" fill="#0078D4"/>
+    <rect id="kuro_nav_active" x="38" y="114" width="32" height="20" rx="4" fill="#323232"/>
+    <rect id="kuro_nav_item_2" x="38" y="152" width="28" height="8" rx="3" fill="#3A3A3A"/>
+    <rect id="kuro_nav_item_3" x="38" y="176" width="22" height="8" rx="3" fill="#323232"/>
+    <!-- Architectural 'K' Monogram (pure vector paths with clean anchor points) -->
+    <g id="kuro_k_monogram">
+      <path id="kuro_k_spine" d="M 122 68 L 122 188" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="square"/>
+      <path id="kuro_k_arms" d="M 196 72 L 132 130 M 146 118 L 198 186" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="square"/>
+    </g>
+    <!-- Crisp Fluent Reveal Edge -->
+    <rect id="kuro_border" x="17" y="17" width="222" height="222" rx="35" fill="none" stroke="#3C3C3C" stroke-width="2"/>
+  </g>
+</svg>
