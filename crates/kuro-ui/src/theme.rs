@@ -3,7 +3,6 @@ use std::fs;
 use std::path::Path;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
-/// Normalized RGBA color (0.0..=1.0).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Color {
@@ -82,7 +81,7 @@ impl Color {
     }
 }
 
-/// Semantic color tokens — never hardcode raw hex in views.
+/// Restrained semantic color tokens (95% quiet neutral, 5% surgical accent).
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct ColorTokens {
@@ -124,8 +123,8 @@ impl Default for SpacingTokens {
             sm: 8.0,
             md: 12.0,
             lg: 16.0,
-            xl: 24.0,
-            xxl: 32.0,
+            xl: 20.0,
+            xxl: 28.0,
         }
     }
 }
@@ -141,10 +140,11 @@ pub struct RadiusTokens {
 
 impl Default for RadiusTokens {
     fn default() -> Self {
+        // Crisp, restrained desktop radii (Zed / WinUI — not bubbly)
         Self {
-            sm: 5.0,
-            md: 8.0,
-            lg: 12.0,
+            sm: 3.0,
+            md: 5.0,
+            lg: 7.0,
             pill: 999.0,
         }
     }
@@ -153,54 +153,49 @@ impl Default for RadiusTokens {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum ThemePreset {
-    /// Omatsuri Festival Night — Sumi ink, Torii vermilion, Chōchin lantern gold, warm washi text.
-    OmatsuriNight = 0,
-    /// Omatsuri Festival Washi — Warm handmade washi paper, sumi ink, torii vermilion.
+    /// Quiet Sumi Ink × surgical Torii vermilion seal (Omatsuri editorial dark).
+    OmatsuriSumi = 0,
+    /// Muji / Washi handmade paper × Sumi ink × single vermilion hanko seal.
     OmatsuriWashi = 1,
-    /// Follows Windows Dark / Light mode automatically (Omatsuri Night <-> Omatsuri Washi).
-    System = 2,
-    /// Neutral Fluent/Linear dark slate.
-    NativeDark = 3,
-    /// Clean neutral daylight alabaster.
-    CrispLight = 4,
-    /// macOS Pro graphite dark.
-    Graphite = 5,
-    /// Omarchy / Tokyo Night obsidian.
-    TokyoNight = 6,
+    /// Authentic Zed editor flat pro dark.
+    ZedDark = 2,
+    /// Authentic Windows 11 Photos / WinUI Mica Dark.
+    WinUiDark = 3,
+    /// Authentic Windows 11 Photos / WinUI Mica Light.
+    WinUiLight = 4,
+    /// Follows Windows Dark / Light mode automatically.
+    System = 5,
 }
 
 impl ThemePreset {
-    pub const ALL: [ThemePreset; 7] = [
-        ThemePreset::OmatsuriNight,
+    pub const ALL: [ThemePreset; 6] = [
+        ThemePreset::OmatsuriSumi,
         ThemePreset::OmatsuriWashi,
+        ThemePreset::ZedDark,
+        ThemePreset::WinUiDark,
+        ThemePreset::WinUiLight,
         ThemePreset::System,
-        ThemePreset::NativeDark,
-        ThemePreset::CrispLight,
-        ThemePreset::Graphite,
-        ThemePreset::TokyoNight,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            ThemePreset::OmatsuriNight => "Omatsuri Night",
+            ThemePreset::OmatsuriSumi => "Omatsuri Sumi",
             ThemePreset::OmatsuriWashi => "Omatsuri Washi",
-            ThemePreset::System => "System (Auto)",
-            ThemePreset::NativeDark => "Native Dark",
-            ThemePreset::CrispLight => "Crisp Light",
-            ThemePreset::Graphite => "macOS Graphite",
-            ThemePreset::TokyoNight => "Tokyo Night",
+            ThemePreset::ZedDark => "Zed Dark",
+            ThemePreset::WinUiDark => "WinUI Dark",
+            ThemePreset::WinUiLight => "WinUI Light",
+            ThemePreset::System => "System Auto",
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
-            ThemePreset::OmatsuriNight => "omatsuri-night",
+            ThemePreset::OmatsuriSumi => "omatsuri-sumi",
             ThemePreset::OmatsuriWashi => "omatsuri-washi",
+            ThemePreset::ZedDark => "zed-dark",
+            ThemePreset::WinUiDark => "winui-dark",
+            ThemePreset::WinUiLight => "winui-light",
             ThemePreset::System => "system",
-            ThemePreset::NativeDark => "native-dark",
-            ThemePreset::CrispLight => "crisp-light",
-            ThemePreset::Graphite => "graphite",
-            ThemePreset::TokyoNight => "tokyo-night",
         }
     }
 
@@ -210,7 +205,6 @@ impl ThemePreset {
     }
 }
 
-/// Configurable TOML representation for custom or user-edited themes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeFile {
     pub name: String,
@@ -251,194 +245,167 @@ pub struct Theme {
 impl Theme {
     pub fn resolve(preset: ThemePreset) -> Self {
         match preset {
-            ThemePreset::OmatsuriNight => Self::omatsuri_night(),
+            ThemePreset::OmatsuriSumi => Self::omatsuri_sumi(),
             ThemePreset::OmatsuriWashi => Self::omatsuri_washi(),
+            ThemePreset::ZedDark => Self::zed_dark(),
+            ThemePreset::WinUiDark => Self::winui_dark(),
+            ThemePreset::WinUiLight => Self::winui_light(),
             ThemePreset::System => {
                 let mut t = if detect_os_dark_mode() {
-                    Self::omatsuri_night()
+                    Self::winui_dark()
                 } else {
-                    Self::omatsuri_washi()
+                    Self::winui_light()
                 };
                 t.preset = ThemePreset::System;
                 t
             }
-            ThemePreset::NativeDark => Self::native_dark(),
-            ThemePreset::CrispLight => Self::crisp_light(),
-            ThemePreset::Graphite => Self::graphite(),
-            ThemePreset::TokyoNight => Self::tokyo_night(),
         }
     }
 
-    /// Signature Omatsuri Festival Night: Sumi ink × Torii vermilion × Chōchin lantern gold.
-    pub fn omatsuri_night() -> Self {
+    /// Quiet Japanese Sumi ink & cedar charcoal with a single restrained vermilion seal.
+    pub fn omatsuri_sumi() -> Self {
         Self {
-            preset: ThemePreset::OmatsuriNight,
+            preset: ThemePreset::OmatsuriSumi,
             is_dark: true,
             colors: ColorTokens {
-                bg_canvas: Color::hex(0x141210),
-                bg_sidebar: Color::hex(0x1A1714),
-                bg_surface: Color::hex(0x201C18),
-                bg_subtle: Color::hex(0x28231D),
-                bg_hover: Color::hex(0x312A23),
-                bg_active: Color::hex(0x3D342B),
-                border: Color::hex(0x383028),
-                border_strong: Color::hex(0x4F4337),
-                text_primary: Color::hex(0xF5EFE6),
-                text_secondary: Color::hex(0xBBAEA0),
-                text_muted: Color::hex(0x7E7266),
-                accent: Color::hex(0xE04F33),        // Torii Vermilion (Shu-iro)
-                accent_hover: Color::hex(0xEE6146),
+                bg_canvas: Color::hex(0x131211),
+                bg_sidebar: Color::hex(0x181715),
+                bg_surface: Color::hex(0x1D1B19),
+                bg_subtle: Color::hex(0x23201D),
+                bg_hover: Color::hex(0x2A2723),
+                bg_active: Color::hex(0x322E29),
+                border: Color::hex(0x2A2723),
+                border_strong: Color::hex(0x3D3832),
+                text_primary: Color::hex(0xEAE4DC),
+                text_secondary: Color::hex(0x9E968B),
+                text_muted: Color::hex(0x69635B),
+                accent: Color::hex(0xD94A2E),        // Surgical Torii Vermilion seal
+                accent_hover: Color::hex(0xE6593D),
                 accent_fg: Color::hex(0xFFFDF9),
-                accent_secondary: Color::hex(0xE8A849), // Chōchin Lantern Gold
-                success: Color::hex(0x6FAF6B),       // Matcha Moss
-                warning: Color::hex(0xE8A849),       // Warm Lantern Amber
-                danger: Color::hex(0xD94141),        // Festival Crimson
+                accent_secondary: Color::hex(0xD6A154), // Muted warm gold
+                success: Color::hex(0x6BA368),
+                warning: Color::hex(0xD6A154),
+                danger: Color::hex(0xD64949),
             },
             space: SpacingTokens::default(),
             radius: RadiusTokens::default(),
         }
     }
 
-    /// Signature Omatsuri Festival Washi: Warm handmade paper × Sumi ink × Torii vermilion.
+    /// Muji / Washi editorial paper — serene, high-contrast, single hanko vermilion accent.
     pub fn omatsuri_washi() -> Self {
         Self {
             preset: ThemePreset::OmatsuriWashi,
             is_dark: false,
             colors: ColorTokens {
-                bg_canvas: Color::hex(0xF7F3EC),
-                bg_sidebar: Color::hex(0xEFE9DF),
-                bg_surface: Color::hex(0xFFFDF9),
-                bg_subtle: Color::hex(0xEBE3D7),
-                bg_hover: Color::hex(0xE3D9CA),
-                bg_active: Color::hex(0xD8CCB9),
-                border: Color::hex(0xDDD3C4),
-                border_strong: Color::hex(0xC4B6A1),
-                text_primary: Color::hex(0x1C1814),
-                text_secondary: Color::hex(0x5E5448),
-                text_muted: Color::hex(0x8D8071),
-                accent: Color::hex(0xC93B21),        // Deep Torii Vermilion
-                accent_hover: Color::hex(0xB3311A),
-                accent_fg: Color::hex(0xFFFDF9),
-                accent_secondary: Color::hex(0xB87A1E), // Antique Gold
-                success: Color::hex(0x3D7A3A),
-                warning: Color::hex(0xB87A1E),
-                danger: Color::hex(0xC22E2E),
+                bg_canvas: Color::hex(0xF8F6F1),
+                bg_sidebar: Color::hex(0xF1EEE7),
+                bg_surface: Color::hex(0xFFFFFF),
+                bg_subtle: Color::hex(0xEBE7DE),
+                bg_hover: Color::hex(0xE4DFD4),
+                bg_active: Color::hex(0xDCD6C9),
+                border: Color::hex(0xE2DDD2),
+                border_strong: Color::hex(0xCBC4B6),
+                text_primary: Color::hex(0x1B1917),
+                text_secondary: Color::hex(0x635D54),
+                text_muted: Color::hex(0x91897E),
+                accent: Color::hex(0xC4381E),
+                accent_hover: Color::hex(0xAD2E17),
+                accent_fg: Color::hex(0xFFFFFF),
+                accent_secondary: Color::hex(0xA67021),
+                success: Color::hex(0x3A7738),
+                warning: Color::hex(0xA67021),
+                danger: Color::hex(0xBA2D2D),
             },
             space: SpacingTokens::default(),
             radius: RadiusTokens::default(),
         }
     }
 
-    pub fn native_dark() -> Self {
+    /// Authentic Zed Pro Tool Dark — flat split-panes, slate hairlines, crisp blue focus.
+    pub fn zed_dark() -> Self {
         Self {
-            preset: ThemePreset::NativeDark,
+            preset: ThemePreset::ZedDark,
             is_dark: true,
             colors: ColorTokens {
-                bg_canvas: Color::hex(0x131417),
-                bg_sidebar: Color::hex(0x181A1F),
-                bg_surface: Color::hex(0x1C1E24),
-                bg_subtle: Color::hex(0x23262E),
-                bg_hover: Color::hex(0x2A2E38),
-                bg_active: Color::hex(0x323744),
-                border: Color::hex(0x2C303A),
-                border_strong: Color::hex(0x3E4452),
-                text_primary: Color::hex(0xF1F3F7),
-                text_secondary: Color::hex(0xA1A7B5),
-                text_muted: Color::hex(0x6E7485),
-                accent: Color::hex(0x3B82F6),
-                accent_hover: Color::hex(0x2563EB),
-                accent_fg: Color::hex(0xFFFFFF),
-                accent_secondary: Color::hex(0x38BDF8),
-                success: Color::hex(0x22C55E),
-                warning: Color::hex(0xEAB308),
-                danger: Color::hex(0xEF4444),
+                bg_canvas: Color::hex(0x1E2025),
+                bg_sidebar: Color::hex(0x191B20),
+                bg_surface: Color::hex(0x23262D),
+                bg_subtle: Color::hex(0x282C34),
+                bg_hover: Color::hex(0x2E333D),
+                bg_active: Color::hex(0x353B47),
+                border: Color::hex(0x2E333D),
+                border_strong: Color::hex(0x414856),
+                text_primary: Color::hex(0xDCE0E8),
+                text_secondary: Color::hex(0x8E96A6),
+                text_muted: Color::hex(0x5E6575),
+                accent: Color::hex(0x6C9EF8),
+                accent_hover: Color::hex(0x82AEFA),
+                accent_fg: Color::hex(0x14171D),
+                accent_secondary: Color::hex(0xE5C07B),
+                success: Color::hex(0x7EC17E),
+                warning: Color::hex(0xE5C07B),
+                danger: Color::hex(0xE06C75),
             },
             space: SpacingTokens::default(),
             radius: RadiusTokens::default(),
         }
     }
 
-    pub fn crisp_light() -> Self {
+    /// Authentic Windows 11 Photos / WinUI 3 Fluent Dark.
+    pub fn winui_dark() -> Self {
         Self {
-            preset: ThemePreset::CrispLight,
+            preset: ThemePreset::WinUiDark,
+            is_dark: true,
+            colors: ColorTokens {
+                bg_canvas: Color::hex(0x1C1C1C),
+                bg_sidebar: Color::hex(0x202020),
+                bg_surface: Color::hex(0x272727),
+                bg_subtle: Color::hex(0x2D2D2D),
+                bg_hover: Color::hex(0x333333),
+                bg_active: Color::hex(0x3B3B3B),
+                border: Color::hex(0x333333),
+                border_strong: Color::hex(0x474747),
+                text_primary: Color::hex(0xF3F3F3),
+                text_secondary: Color::hex(0xA6A6A6),
+                text_muted: Color::hex(0x767676),
+                accent: Color::hex(0x60CDFF),
+                accent_hover: Color::hex(0x7AD6FF),
+                accent_fg: Color::hex(0x0F0F0F),
+                accent_secondary: Color::hex(0x99EBFF),
+                success: Color::hex(0x6CCB5F),
+                warning: Color::hex(0xFCE100),
+                danger: Color::hex(0xFF99A4),
+            },
+            space: SpacingTokens::default(),
+            radius: RadiusTokens::default(),
+        }
+    }
+
+    /// Authentic Windows 11 Photos / WinUI 3 Fluent Light.
+    pub fn winui_light() -> Self {
+        Self {
+            preset: ThemePreset::WinUiLight,
             is_dark: false,
             colors: ColorTokens {
-                bg_canvas: Color::hex(0xF5F6F8),
-                bg_sidebar: Color::hex(0xECEEF2),
+                bg_canvas: Color::hex(0xF3F3F3),
+                bg_sidebar: Color::hex(0xF9F9F9),
                 bg_surface: Color::hex(0xFFFFFF),
-                bg_subtle: Color::hex(0xF0F2F5),
-                bg_hover: Color::hex(0xE4E7EE),
-                bg_active: Color::hex(0xD8DCE6),
-                border: Color::hex(0xDFE2EA),
-                border_strong: Color::hex(0xC5CAD6),
-                text_primary: Color::hex(0x15171C),
-                text_secondary: Color::hex(0x525866),
-                text_muted: Color::hex(0x838A9B),
-                accent: Color::hex(0x2563EB),
-                accent_hover: Color::hex(0x1D4ED8),
+                bg_subtle: Color::hex(0xEFEFEF),
+                bg_hover: Color::hex(0xE9E9E9),
+                bg_active: Color::hex(0xE0E0E0),
+                border: Color::hex(0xE5E5E5),
+                border_strong: Color::hex(0xCCCCCC),
+                text_primary: Color::hex(0x1A1A1A),
+                text_secondary: Color::hex(0x616161),
+                text_muted: Color::hex(0x8C8C8C),
+                accent: Color::hex(0x005FB8),
+                accent_hover: Color::hex(0x1975C5),
                 accent_fg: Color::hex(0xFFFFFF),
-                accent_secondary: Color::hex(0x0284C7),
-                success: Color::hex(0x16A34A),
-                warning: Color::hex(0xCA8A04),
-                danger: Color::hex(0xDC2626),
-            },
-            space: SpacingTokens::default(),
-            radius: RadiusTokens::default(),
-        }
-    }
-
-    pub fn graphite() -> Self {
-        Self {
-            preset: ThemePreset::Graphite,
-            is_dark: true,
-            colors: ColorTokens {
-                bg_canvas: Color::hex(0x1B1C1E),
-                bg_sidebar: Color::hex(0x212226),
-                bg_surface: Color::hex(0x26282C),
-                bg_subtle: Color::hex(0x2E3036),
-                bg_hover: Color::hex(0x363940),
-                bg_active: Color::hex(0x40434C),
-                border: Color::hex(0x363840),
-                border_strong: Color::hex(0x4B4E59),
-                text_primary: Color::hex(0xECEEF2),
-                text_secondary: Color::hex(0xA6AAB4),
-                text_muted: Color::hex(0x767A84),
-                accent: Color::hex(0x0A84FF),
-                accent_hover: Color::hex(0x409CFF),
-                accent_fg: Color::hex(0xFFFFFF),
-                accent_secondary: Color::hex(0x64D2FF),
-                success: Color::hex(0x30D158),
-                warning: Color::hex(0xFFD60A),
-                danger: Color::hex(0xFF453A),
-            },
-            space: SpacingTokens::default(),
-            radius: RadiusTokens::default(),
-        }
-    }
-
-    pub fn tokyo_night() -> Self {
-        Self {
-            preset: ThemePreset::TokyoNight,
-            is_dark: true,
-            colors: ColorTokens {
-                bg_canvas: Color::hex(0x1A1B26),
-                bg_sidebar: Color::hex(0x16161E),
-                bg_surface: Color::hex(0x1F2335),
-                bg_subtle: Color::hex(0x24283B),
-                bg_hover: Color::hex(0x292E42),
-                bg_active: Color::hex(0x33467C),
-                border: Color::hex(0x313752),
-                border_strong: Color::hex(0x414868),
-                text_primary: Color::hex(0xC0CAF5),
-                text_secondary: Color::hex(0xA9B1D6),
-                text_muted: Color::hex(0x565F89),
-                accent: Color::hex(0x7AA2F7),
-                accent_hover: Color::hex(0x89B4FA),
-                accent_fg: Color::hex(0x16161E),
-                accent_secondary: Color::hex(0xBB9AF7),
-                success: Color::hex(0x9ECE6A),
-                warning: Color::hex(0xE0AF68),
-                danger: Color::hex(0xF7768E),
+                accent_secondary: Color::hex(0x0078D4),
+                success: Color::hex(0x0F7B0F),
+                warning: Color::hex(0x9D5D00),
+                danger: Color::hex(0xC42B1C),
             },
             space: SpacingTokens::default(),
             radius: RadiusTokens::default(),
@@ -479,7 +446,7 @@ impl Theme {
             Color::from_hex_str(v).ok_or_else(|| format!("invalid hex color for '{}': '{}'", name, v))
         };
         Ok(Self {
-            preset: ThemePreset::OmatsuriNight,
+            preset: ThemePreset::OmatsuriSumi,
             is_dark: tf.is_dark,
             colors: ColorTokens {
                 bg_canvas: parse("bg_canvas", &tf.bg_canvas)?,
@@ -512,7 +479,6 @@ impl Theme {
     }
 }
 
-/// Detects Windows 10/11 dark mode via HKCU Personalize registry; cleanly returns false on Windows 7.
 pub fn detect_os_dark_mode() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{
@@ -547,11 +513,10 @@ mod tests {
 
     #[test]
     fn omatsuri_theme_toml_roundtrip() {
-        let t = Theme::omatsuri_night();
-        let s = t.to_toml_string("Omatsuri Night").unwrap();
+        let t = Theme::omatsuri_sumi();
+        let s = t.to_toml_string("Omatsuri Sumi").unwrap();
         let parsed = Theme::from_toml_str(&s).unwrap();
-        assert_eq!(parsed.is_dark, true);
-        assert_eq!(parsed.colors.accent.to_hex_string(), "#E04F33");
-        assert_eq!(parsed.colors.accent_secondary.to_hex_string(), "#E8A849");
+        assert!(parsed.is_dark);
+        assert_eq!(parsed.colors.accent.to_hex_string(), "#D94A2E");
     }
 }

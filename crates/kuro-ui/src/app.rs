@@ -36,7 +36,7 @@ pub trait KuroApp: 'static {
         (1080, 720)
     }
     fn theme_preset(&self) -> ThemePreset {
-        ThemePreset::OmatsuriNight
+        ThemePreset::OmatsuriSumi
     }
     fn custom_theme(&self) -> Option<Theme> {
         None

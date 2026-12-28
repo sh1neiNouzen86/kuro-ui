@@ -16,13 +16,12 @@ extern "C" {
 #define KURO_UI_ABI_VERSION 1u
 
 typedef enum KuroThemePreset {
-    KURO_THEME_OMATSURI_NIGHT = 0,
+    KURO_THEME_OMATSURI_SUMI  = 0,
     KURO_THEME_OMATSURI_WASHI = 1,
-    KURO_THEME_SYSTEM         = 2,
-    KURO_THEME_NATIVE_DARK    = 3,
-    KURO_THEME_CRISP_LIGHT    = 4,
-    KURO_THEME_GRAPHITE       = 5,
-    KURO_THEME_TOKYO_NIGHT    = 6
+    KURO_THEME_ZED_DARK       = 2,
+    KURO_THEME_WINUI_DARK     = 3,
+    KURO_THEME_WINUI_LIGHT    = 4,
+    KURO_THEME_SYSTEM         = 5
 } KuroThemePreset;
 
 typedef enum KuroBreakpoint {

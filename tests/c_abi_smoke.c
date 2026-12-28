@@ -15,12 +15,12 @@ int main(void) {
 
     KuroColorTokens tokens;
     bool is_dark = false;
-    assert(kuro_resolve_theme_colors(KURO_THEME_OMATSURI_NIGHT, &tokens, &is_dark));
+    assert(kuro_resolve_theme_colors(KURO_THEME_OMATSURI_SUMI, &tokens, &is_dark));
     assert(is_dark == true);
-    assert(tokens.accent.r > 0.8f); /* Torii vermilion #E04F33 */
+    assert(tokens.accent.r > 0.8f); /* Torii vermilion #D94A2E */
 
-    char* toml = kuro_export_theme_toml(KURO_THEME_OMATSURI_NIGHT);
-    assert(toml != NULL && strstr(toml, "#E04F33") != NULL);
+    char* toml = kuro_export_theme_toml(KURO_THEME_OMATSURI_SUMI);
+    assert(toml != NULL && strstr(toml, "#D94A2E") != NULL);
     printf("[kuro-ui C ABI] Exported Omatsuri Night TOML (%zu bytes)\n", strlen(toml));
     kuro_free_string(toml);
 

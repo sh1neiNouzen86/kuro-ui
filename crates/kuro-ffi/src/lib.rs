@@ -6,13 +6,12 @@ static VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()
 
 fn preset_from_u32(v: u32) -> Option<ThemePreset> {
     match v {
-        0 => Some(ThemePreset::OmatsuriNight),
+        0 => Some(ThemePreset::OmatsuriSumi),
         1 => Some(ThemePreset::OmatsuriWashi),
-        2 => Some(ThemePreset::System),
-        3 => Some(ThemePreset::NativeDark),
-        4 => Some(ThemePreset::CrispLight),
-        5 => Some(ThemePreset::Graphite),
-        6 => Some(ThemePreset::TokyoNight),
+        2 => Some(ThemePreset::ZedDark),
+        3 => Some(ThemePreset::WinUiDark),
+        4 => Some(ThemePreset::WinUiLight),
+        5 => Some(ThemePreset::System),
         _ => None,
     }
 }

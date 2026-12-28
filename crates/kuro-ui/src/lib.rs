@@ -11,4 +11,4 @@ pub use theme::{
     detect_os_dark_mode, Color, ColorTokens, RadiusTokens, SpacingTokens, Theme, ThemeFile,
     ThemePreset,
 };
-pub use widgets::{ButtonVariant, InputState, NavItem, Tone, Ui};
+pub use widgets::{ButtonVariant, InputState, Tone, Ui};
