@@ -639,7 +639,7 @@ impl<'a> Ui<'a> {
         self.canvas.draw_text(
             label,
             lbl_r,
-            if selected { TextStyle::BodyStrong } else { TextStyle::Body },
+            if selected { TextStyle::BodyStrong } else { TextStyle::BodySingleLine },
             TextAlign::Left,
             true,
             if selected { c.text_primary } else { c.text_secondary },

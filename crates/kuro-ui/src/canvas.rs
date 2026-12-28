@@ -33,6 +33,7 @@ pub enum TextStyle {
     Title,
     Heading,
     Body,
+    BodySingleLine,
     BodyStrong,
     Caption,
     Mono,
@@ -73,6 +74,7 @@ struct FontSet {
     title: IDWriteTextFormat,
     heading: IDWriteTextFormat,
     body: IDWriteTextFormat,
+    body_single: IDWriteTextFormat,
     body_strong: IDWriteTextFormat,
     caption: IDWriteTextFormat,
     mono: IDWriteTextFormat,
@@ -113,6 +115,16 @@ fn make_format(
         } else {
             DWRITE_WORD_WRAPPING_NO_WRAP
         });
+        if !wrap {
+            let trimming = windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING {
+                granularity: windows::Win32::Graphics::DirectWrite::DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            if let Ok(ellipsis) = dw.CreateEllipsisTrimmingSign(&fmt) {
+                let _ = fmt.SetTrimming(&trimming, &ellipsis);
+            }
+        }
         Ok(fmt)
     }
 }
@@ -184,6 +196,7 @@ impl Canvas {
                 title: make_format(&dwrite, ui_face, 17.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 heading: make_format(&dwrite, ui_face, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 body: make_format(&dwrite, ui_face, 13.0, DWRITE_FONT_WEIGHT_NORMAL, true)?,
+                body_single: make_format(&dwrite, ui_face, 13.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
                 body_strong: make_format(&dwrite, ui_face, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 caption: make_format(&dwrite, ui_face, 11.5, DWRITE_FONT_WEIGHT_NORMAL, false)?,
                 mono: make_format(&dwrite, mono_face, 12.0, DWRITE_FONT_WEIGHT_NORMAL, false)?,
@@ -736,6 +749,7 @@ impl Canvas {
             TextStyle::Title => &self.fonts.title,
             TextStyle::Heading => &self.fonts.heading,
             TextStyle::Body => &self.fonts.body,
+            TextStyle::BodySingleLine => &self.fonts.body_single,
             TextStyle::BodyStrong => &self.fonts.body_strong,
             TextStyle::Caption => &self.fonts.caption,
             TextStyle::Mono => &self.fonts.mono,
