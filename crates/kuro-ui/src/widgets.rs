@@ -878,4 +878,135 @@ impl<'a> Ui<'a> {
             .draw_text(hotkey, bot, TextStyle::Mono, TextAlign::Left, true, c.text_secondary);
         self.clicked(r)
     }
+
+    /// Fluent SearchBox with Reveal border, magnifier icon, clear button, and active focus bar.
+    pub fn search_box(
+        &mut self,
+        r: Rect,
+        query: &mut String,
+        placeholder: &str,
+        focused: bool,
+    ) -> bool {
+        let c = self.theme.colors;
+        let hov = self.is_hovered(r);
+        let down = hov && self.input.mouse_down;
+
+        let bg = if focused {
+            c.bg_canvas
+        } else if hov {
+            c.bg_hover
+        } else {
+            c.bg_subtle
+        };
+        self.canvas.fill_rounded_rect(r, self.theme.radius.sm, bg);
+        self.canvas.stroke_rounded_rect(
+            r,
+            self.theme.radius.sm,
+            1.0,
+            if focused { c.accent } else { c.border_strong },
+        );
+        if focused {
+            self.canvas.fill_rect(
+                Rect::new(r.x + 1.0, r.bottom() - 2.0, (r.w - 2.0).max(0.0), 2.0),
+                c.accent,
+            );
+        }
+        self.apply_reveal(r, self.theme.radius.sm, hov, down);
+
+        let icon_r = Rect::new(r.x + 4.0, r.y, 28.0, r.h);
+        self.canvas
+            .draw_icon(IconKind::Search, icon_r, if focused { c.accent } else { c.text_muted });
+
+        let has_q = !query.is_empty();
+        let clear_w = if has_q { 28.0 } else { 0.0 };
+        let text_r = Rect::new(
+            icon_r.right(),
+            r.y,
+            (r.w - 34.0 - clear_w).max(0.0),
+            r.h,
+        );
+        if has_q {
+            let shown = if focused {
+                format!("{}|", query)
+            } else {
+                query.clone()
+            };
+            self.canvas
+                .draw_text(&shown, text_r, TextStyle::Body, TextAlign::Left, true, c.text_primary);
+        } else {
+            let ph = if focused {
+                format!("| {}", placeholder)
+            } else {
+                placeholder.to_string()
+            };
+            self.canvas
+                .draw_text(&ph, text_r, TextStyle::Body, TextAlign::Left, true, c.text_muted);
+        }
+
+        let mut cleared = false;
+        if has_q {
+            let clr_r = Rect::new(r.right() - clear_w, r.y, clear_w, r.h);
+            let chov = self.is_hovered(clr_r);
+            self.canvas.draw_icon(
+                IconKind::Close,
+                clr_r,
+                if chov { c.text_primary } else { c.text_muted },
+            );
+            if self.clicked(clr_r) {
+                query.clear();
+                cleared = true;
+            }
+        }
+        cleared || self.clicked(r)
+    }
+
+    /// Quiet filter chip with Fluent Reveal border.
+    pub fn filter_chip(&mut self, r: Rect, label: &str, active: bool) -> bool {
+        let c = self.theme.colors;
+        let hov = self.is_hovered(r);
+        let down = hov && self.input.mouse_down;
+        let bg = if active {
+            c.accent
+        } else if hov {
+            c.bg_hover
+        } else {
+            c.bg_subtle
+        };
+        let fg = if active { c.accent_fg } else { c.text_secondary };
+        self.canvas.fill_rounded_rect(r, self.theme.radius.sm, bg);
+        if !active {
+            self.canvas
+                .stroke_rounded_rect(r, self.theme.radius.sm, 1.0, c.border);
+        }
+        self.apply_reveal(r, self.theme.radius.sm, hov, down);
+        self.canvas
+            .draw_text(label, r, TextStyle::Caption, TextAlign::Center, true, fg);
+        self.clicked(r)
+    }
+
+    /// Updates a smooth scroll offset from mouse wheel inside `viewport` and draws a slim scrollbar thumb.
+    pub fn apply_scroll(&mut self, id: u64, viewport: Rect, target_scroll: &mut f32, content_h: f32) -> f32 {
+        let max_scroll = (content_h - viewport.h).max(0.0);
+        if self.is_hovered(viewport) && self.input.wheel_delta.abs() > 0.001 {
+            *target_scroll = (*target_scroll - self.input.wheel_delta * 64.0).clamp(0.0, max_scroll);
+        } else {
+            *target_scroll = (*target_scroll).clamp(0.0, max_scroll);
+        }
+        let smooth = self.animate_speed(id, *target_scroll, 22.0);
+
+        // Draw subtle slim scrollbar thumb when scrollable
+        if max_scroll > 1.0 && viewport.h > 24.0 {
+            let track_h = viewport.h - 8.0;
+            let thumb_h = ((viewport.h / content_h) * track_h).clamp(24.0, track_h);
+            let frac = (smooth / max_scroll).clamp(0.0, 1.0);
+            let thumb_y = viewport.y + 4.0 + frac * (track_h - thumb_h);
+            let thumb_r = Rect::new(viewport.right() - 6.0, thumb_y, 3.0, thumb_h);
+            self.canvas.fill_rounded_rect(
+                thumb_r,
+                1.5,
+                self.theme.colors.text_muted.with_alpha(0.45),
+            );
+        }
+        smooth
+    }
 }

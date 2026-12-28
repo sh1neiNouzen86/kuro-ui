@@ -7,27 +7,27 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget,
-    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-    D2D1_BITMAP_PROPERTIES, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
-    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1BitmapBrush, ID2D1Factory, ID2D1HwndRenderTarget,
+    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES,
+    D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_BITMAP_PROPERTIES,
+    D2D1_BRUSH_PROPERTIES, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_WRAP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_HWND_RENDER_TARGET_PROPERTIES,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_PRESENT_OPTIONS_IMMEDIATELY,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_LIGHT,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_SEMI_LIGHT,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextStyle {
-    /// Win10 Fluent Segoe UI Light 26px page hero title.
     Hero,
     Display,
     Title,
@@ -45,7 +45,6 @@ pub enum TextAlign {
     Right,
 }
 
-/// Crisp 1px pixel-snapped Win10 Fluent vector icons (no missing font glyphs on Win7/10/11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconKind {
     Hamburger,
@@ -60,6 +59,12 @@ pub enum IconKind {
     ChevronRight,
     Sparkle,
     Shield,
+    Search,
+    Usb,
+    Lightbulb,
+    Bell,
+    Refresh,
+    Sliders,
 }
 
 struct FontSet {
@@ -73,12 +78,15 @@ struct FontSet {
     mono: IDWriteTextFormat,
 }
 
-/// Hardware-accelerated Direct2D + DirectWrite renderer with Acrylic grain & Reveal Highlight.
+/// High-throughput Direct2D + DirectWrite renderer with cached GPU brushes,
+/// single-pass tiled Acrylic micro-noise, and zero-stall DWM presentation.
 pub struct Canvas {
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
     target: Option<ID2D1HwndRenderTarget>,
-    noise_bitmap: Option<ID2D1Bitmap>,
+    solid_brush: Option<ID2D1SolidColorBrush>,
+    noise_brush: Option<ID2D1BitmapBrush>,
+    _noise_bitmap: Option<ID2D1Bitmap>,
     fonts: FontSet,
     dpi: f32,
 }
@@ -109,18 +117,17 @@ fn make_format(
     }
 }
 
-/// Builds a 128x128 deterministic monochrome micro-noise bitmap for genuine Win10 Acrylic / Washi grain.
-fn create_noise_bitmap(rt: &ID2D1HwndRenderTarget) -> Option<ID2D1Bitmap> {
+fn create_noise_resources(
+    rt: &ID2D1HwndRenderTarget,
+) -> (Option<ID2D1Bitmap>, Option<ID2D1BitmapBrush>) {
     const DIM: u32 = 128;
     let mut pixels = vec![0u8; (DIM * DIM * 4) as usize];
     let mut state: u32 = 0xA341_316C;
     for chunk in pixels.chunks_exact_mut(4) {
-        // Xorshift32
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
         let v = (state & 0xFF) as u8;
-        // High-frequency luminance noise (premultiplied BGRA, full alpha — caller controls opacity)
         chunk[0] = v;
         chunk[1] = v;
         chunk[2] = v;
@@ -135,7 +142,7 @@ fn create_noise_bitmap(rt: &ID2D1HwndRenderTarget) -> Option<ID2D1Bitmap> {
         dpiY: 96.0,
     };
     unsafe {
-        rt.CreateBitmap(
+        let Ok(bmp) = rt.CreateBitmap(
             D2D_SIZE_U {
                 width: DIM,
                 height: DIM,
@@ -143,8 +150,22 @@ fn create_noise_bitmap(rt: &ID2D1HwndRenderTarget) -> Option<ID2D1Bitmap> {
             Some(pixels.as_ptr() as *const _),
             DIM * 4,
             &props,
-        )
-        .ok()
+        ) else {
+            return (None, None);
+        };
+        let bb_props = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_WRAP,
+            extendModeY: D2D1_EXTEND_MODE_WRAP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+        };
+        let brush_props = D2D1_BRUSH_PROPERTIES {
+            opacity: 0.02,
+            transform: windows::Foundation::Numerics::Matrix3x2::identity(),
+        };
+        let brush = rt
+            .CreateBitmapBrush(&bmp, Some(&bb_props), Some(&brush_props))
+            .ok();
+        (Some(bmp), brush)
     }
 }
 
@@ -172,7 +193,9 @@ impl Canvas {
                 d2d,
                 dwrite,
                 target: None,
-                noise_bitmap: None,
+                solid_brush: None,
+                noise_brush: None,
+                _noise_bitmap: None,
                 fonts,
                 dpi: dpi.max(96.0),
             })
@@ -203,17 +226,22 @@ impl Canvas {
                 dpiY: self.dpi,
                 ..Default::default()
             };
+            // D2D1_PRESENT_OPTIONS_IMMEDIATELY avoids blocking the Win32 message thread on VSync;
+            // DWM already double-buffers and vsyncs desktop composition with zero tearing.
             let hwnd_props = D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd,
                 pixelSize: D2D_SIZE_U {
                     width: px_w.max(1),
                     height: px_h.max(1),
                 },
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
             };
             let rt = self.d2d.CreateHwndRenderTarget(&rt_props, &hwnd_props)?;
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            self.noise_bitmap = create_noise_bitmap(&rt);
+            self.solid_brush = rt.CreateSolidColorBrush(&Color::hex(0xFFFFFF).to_d2d(), None).ok();
+            let (bmp, bb) = create_noise_resources(&rt);
+            self._noise_bitmap = bmp;
+            self.noise_brush = bb;
             self.target = Some(rt);
         }
         Ok(())
@@ -238,15 +266,25 @@ impl Canvas {
         }
     }
 
-    /// Ends drawing; drops target if device was lost so next frame recreates cleanly.
     pub fn end_draw(&mut self) {
         if let Some(rt) = &self.target {
             let res = unsafe { rt.EndDraw(None, None) };
             if res.is_err() {
                 self.target = None;
-                self.noise_bitmap = None;
+                self.solid_brush = None;
+                self.noise_brush = None;
+                self._noise_bitmap = None;
             }
         }
+    }
+
+    #[inline]
+    fn solid(&self, color: Color) -> Option<&ID2D1SolidColorBrush> {
+        let brush = self.solid_brush.as_ref()?;
+        unsafe {
+            brush.SetColor(&color.to_d2d());
+        }
+        Some(brush)
     }
 
     pub fn push_clip(&self, r: Rect) {
@@ -266,41 +304,43 @@ impl Canvas {
     }
 
     pub fn fill_rect(&self, r: Rect, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let dr = to_d2d_rect(r);
-                rt.FillRectangle(&dr, &brush);
-            }
+            let dr = to_d2d_rect(r);
+            rt.FillRectangle(&dr, brush);
         }
     }
 
     pub fn fill_rounded_rect(&self, r: Rect, radius: f32, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let rr = D2D1_ROUNDED_RECT {
-                    rect: to_d2d_rect(r),
-                    radiusX: rad,
-                    radiusY: rad,
-                };
-                rt.FillRoundedRectangle(&rr, &brush);
-            }
+            let rr = D2D1_ROUNDED_RECT {
+                rect: to_d2d_rect(r),
+                radiusX: rad,
+                radiusY: rad,
+            };
+            rt.FillRoundedRectangle(&rr, brush);
         }
     }
 
     pub fn stroke_rounded_rect(&self, r: Rect, radius: f32, width: f32, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         let half = width * 0.5;
         let inset_r = Rect::new(
             r.x + half,
@@ -310,18 +350,15 @@ impl Canvas {
         );
         let rad = radius.min(inset_r.w * 0.5).min(inset_r.h * 0.5).max(0.0);
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let rr = D2D1_ROUNDED_RECT {
-                    rect: to_d2d_rect(inset_r),
-                    radiusX: rad,
-                    radiusY: rad,
-                };
-                rt.DrawRoundedRectangle(&rr, &brush, width, None);
-            }
+            let rr = D2D1_ROUNDED_RECT {
+                rect: to_d2d_rect(inset_r),
+                radiusX: rad,
+                radiusY: rad,
+            };
+            rt.DrawRoundedRectangle(&rr, brush, width, None);
         }
     }
 
-    /// Vertical linear gradient fill (for subtle Fluent luminosity / surface sheen).
     pub fn fill_linear_gradient_v(&self, r: Rect, top_color: Color, bottom_color: Color) {
         let Some(rt) = &self.target else { return };
         if r.w <= 0.0 || r.h <= 0.0 {
@@ -338,12 +375,17 @@ impl Canvas {
                     color: bottom_color.to_d2d(),
                 },
             ];
-            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+            let Ok(coll) =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                 startPoint: D2D_POINT_2F { x: r.x, y: r.y },
-                endPoint: D2D_POINT_2F { x: r.x, y: r.bottom() },
+                endPoint: D2D_POINT_2F {
+                    x: r.x,
+                    y: r.bottom(),
+                },
             };
             if let Ok(brush) = rt.CreateLinearGradientBrush(&props, None, &coll) {
                 let dr = to_d2d_rect(r);
@@ -352,43 +394,21 @@ impl Canvas {
         }
     }
 
-    /// Tiles the 128x128 monochrome noise bitmap across `r` for authentic Win10 Acrylic / Washi grain.
+    /// Single-draw GPU tiled monochrome noise pass via wrapped ID2D1BitmapBrush.
     pub fn fill_noise_overlay(&self, r: Rect, opacity: f32) {
         if opacity <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
-        let (Some(rt), Some(bmp)) = (&self.target, &self.noise_bitmap) else {
+        let (Some(rt), Some(bb)) = (&self.target, &self.noise_brush) else {
             return;
         };
-        const TILE: f32 = 128.0;
-        self.push_clip(r);
-        let mut y = r.y;
-        while y < r.bottom() {
-            let mut x = r.x;
-            while x < r.right() {
-                let dst = D2D_RECT_F {
-                    left: x,
-                    top: y,
-                    right: x + TILE,
-                    bottom: y + TILE,
-                };
-                unsafe {
-                    rt.DrawBitmap(
-                        bmp,
-                        Some(&dst),
-                        opacity.clamp(0.0, 0.25),
-                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                        None,
-                    );
-                }
-                x += TILE;
-            }
-            y += TILE;
+        unsafe {
+            bb.SetOpacity(opacity.clamp(0.0, 0.20));
+            let dr = to_d2d_rect(r);
+            rt.FillRectangle(&dr, bb);
         }
-        self.pop_clip();
     }
 
-    /// Authentic Win10 Fluent Reveal Hover Spotlight — radial cursor-tracked light fill inside `r`.
     pub fn fill_reveal_spotlight(
         &self,
         r: Rect,
@@ -401,7 +421,6 @@ impl Canvas {
         if glow_radius <= 1.0 || light_color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
-        // Quick proximity reject
         if mouse_x < r.x - glow_radius
             || mouse_x > r.right() + glow_radius
             || mouse_y < r.y - glow_radius
@@ -425,7 +444,9 @@ impl Canvas {
                     color: light_color.with_alpha(0.0).to_d2d(),
                 },
             ];
-            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+            let Ok(coll) =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
@@ -449,8 +470,6 @@ impl Canvas {
         }
     }
 
-    /// Authentic Win10 Fluent Proximity Reveal Border — illuminates a control's 1px border radially
-    /// as the cursor approaches or crosses neighboring tiles/buttons/rows!
     pub fn stroke_reveal_border(
         &self,
         r: Rect,
@@ -496,7 +515,9 @@ impl Canvas {
                     color: light_color.with_alpha(0.0).to_d2d(),
                 },
             ];
-            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+            let Ok(coll) =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
@@ -519,78 +540,70 @@ impl Canvas {
         }
     }
 
-    /// Subtle multi-pass Fluent Depth Shadow beneath elevated cards/surfaces.
     pub fn draw_soft_shadow(&self, r: Rect, radius: f32, dark_mode: bool) {
-        let base_a = if dark_mode { 0.24 } else { 0.09 };
+        let base_a = if dark_mode { 0.22 } else { 0.08 };
         let passes = [
             (0.0, 2.0, 1.0, base_a),
-            (-1.0, 4.0, 2.0, base_a * 0.55),
-            (-2.0, 7.0, 4.0, base_a * 0.25),
+            (-1.0, 5.0, 2.0, base_a * 0.45),
         ];
         for (dx, dy, spread, a) in passes {
-            let sr = Rect::new(
-                r.x + dx,
-                r.y + dy,
-                r.w + spread,
-                r.h + spread * 0.5,
-            );
+            let sr = Rect::new(r.x + dx, r.y + dy, r.w + spread, r.h + spread * 0.5);
             self.fill_rounded_rect(sr, radius + 1.0, Color::rgba(0, 0, 0, (a * 255.0) as u8));
         }
     }
 
     pub fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                rt.DrawLine(
-                    D2D_POINT_2F { x: x1, y: y1 },
-                    D2D_POINT_2F { x: x2, y: y2 },
-                    &brush,
-                    width,
-                    None,
-                );
-            }
+            rt.DrawLine(
+                D2D_POINT_2F { x: x1, y: y1 },
+                D2D_POINT_2F { x: x2, y: y2 },
+                brush,
+                width,
+                None,
+            );
         }
     }
 
     pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let e = D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: cx, y: cy },
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                rt.FillEllipse(&e, &brush);
-            }
+            let e = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            rt.FillEllipse(&e, brush);
         }
     }
 
     pub fn stroke_circle(&self, cx: f32, cy: f32, radius: f32, width: f32, color: Color) {
-        let Some(rt) = &self.target else { return };
         if color.a <= 0.001 {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         unsafe {
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let e = D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: cx, y: cy },
-                    radiusX: radius,
-                    radiusY: radius,
-                };
-                rt.DrawEllipse(&e, &brush, width, None);
-            }
+            let e = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: cx, y: cy },
+                radiusX: radius,
+                radiusY: radius,
+            };
+            rt.DrawEllipse(&e, brush, width, None);
         }
     }
 
-    /// Draws razor-sharp 1px Segoe MDL2-style geometric vector icons centered in `r`.
     pub fn draw_icon(&self, kind: IconKind, r: Rect, color: Color) {
         let cx = (r.x + r.w * 0.5).floor() + 0.5;
         let cy = (r.y + r.h * 0.5).floor() + 0.5;
@@ -601,7 +614,6 @@ impl Canvas {
                 }
             }
             IconKind::Keymaps => {
-                // Minimal keyboard outline + key rows
                 let kr = Rect::new(cx - 7.5, cy - 5.0, 15.0, 10.0);
                 self.stroke_rounded_rect(kr, 1.5, 1.0, color);
                 for dx in [-4.0, 0.0, 4.0] {
@@ -610,7 +622,6 @@ impl Canvas {
                 self.draw_line(cx - 4.0, cy + 2.0, cx + 4.0, cy + 2.0, 1.2, color);
             }
             IconKind::Deck => {
-                // 2x2 tactile hardware pad grid
                 let s = 5.5;
                 let g = 2.5;
                 for row in 0..2 {
@@ -622,7 +633,6 @@ impl Canvas {
                 }
             }
             IconKind::Themes => {
-                // Swatch / brush palette icon
                 self.stroke_circle(cx, cy, 6.5, 1.1, color);
                 self.fill_circle(cx - 2.5, cy - 2.0, 1.1, color);
                 self.fill_circle(cx + 2.5, cy - 2.0, 1.1, color);
@@ -630,7 +640,6 @@ impl Canvas {
                 self.fill_circle(cx + 2.5, cy + 2.0, 1.5, color);
             }
             IconKind::Settings => {
-                // Clean gear ring
                 self.stroke_circle(cx, cy, 3.0, 1.1, color);
                 self.stroke_circle(cx, cy, 6.2, 1.0, color.with_alpha(color.a * 0.85));
                 for (dx, dy) in [(0.0, -7.5), (0.0, 7.5), (-7.5, 0.0), (7.5, 0.0)] {
@@ -670,6 +679,38 @@ impl Canvas {
                 self.draw_line(cx - 5.0, cy + 1.5, cx - 5.5, cy - 4.0, 1.1, color);
                 self.draw_line(cx - 5.5, cy - 4.0, cx, cy - 6.5, 1.1, color);
             }
+            IconKind::Search => {
+                self.stroke_circle(cx - 1.5, cy - 1.5, 4.5, 1.2, color);
+                self.draw_line(cx + 2.0, cy + 2.0, cx + 6.0, cy + 6.0, 1.3, color);
+            }
+            IconKind::Usb => {
+                self.draw_line(cx, cy - 6.0, cx, cy + 6.0, 1.2, color);
+                self.fill_circle(cx, cy + 5.5, 1.8, color);
+                self.draw_line(cx, cy + 1.5, cx - 4.0, cy - 2.0, 1.1, color);
+                self.draw_line(cx, cy - 0.5, cx + 4.0, cy - 3.5, 1.1, color);
+                self.fill_circle(cx - 4.0, cy - 2.5, 1.3, color);
+                self.fill_circle(cx + 4.0, cy - 4.0, 1.3, color);
+            }
+            IconKind::Lightbulb => {
+                self.stroke_circle(cx, cy - 1.5, 4.5, 1.1, color);
+                self.draw_line(cx - 2.5, cy + 4.5, cx + 2.5, cy + 4.5, 1.2, color);
+                self.draw_line(cx - 1.5, cy + 6.5, cx + 1.5, cy + 6.5, 1.2, color);
+            }
+            IconKind::Bell => {
+                self.stroke_rounded_rect(Rect::new(cx - 4.5, cy - 5.0, 9.0, 8.0), 4.0, 1.1, color);
+                self.draw_line(cx - 6.0, cy + 3.5, cx + 6.0, cy + 3.5, 1.2, color);
+                self.fill_circle(cx, cy + 5.5, 1.2, color);
+            }
+            IconKind::Refresh => {
+                self.stroke_circle(cx, cy, 5.5, 1.1, color);
+                self.draw_line(cx + 3.5, cy - 5.5, cx + 6.5, cy - 2.0, 1.2, color);
+            }
+            IconKind::Sliders => {
+                for (dy, kx) in [(-4.0, -2.5), (0.0, 3.0), (4.0, -1.0)] {
+                    self.draw_line(cx - 6.5, cy + dy, cx + 6.5, cy + dy, 1.0, color);
+                    self.fill_circle(cx + kx, cy + dy, 2.0, color);
+                }
+            }
         }
     }
 
@@ -682,10 +723,12 @@ impl Canvas {
         v_center: bool,
         color: Color,
     ) {
-        let Some(rt) = &self.target else { return };
-        if color.a <= 0.001 || r.w <= 0.5 || r.h <= 0.5 {
+        if color.a <= 0.001 || r.w <= 0.5 || r.h <= 0.5 || text.is_empty() {
             return;
         }
+        let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
+            return;
+        };
         let _ = &self.dwrite;
         let fmt = match style {
             TextStyle::Hero => &self.fonts.hero,
@@ -709,17 +752,15 @@ impl Canvas {
             } else {
                 DWRITE_PARAGRAPH_ALIGNMENT_NEAR
             });
-            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
-                let dr = to_d2d_rect(r);
-                rt.DrawText(
-                    &wide,
-                    fmt,
-                    &dr,
-                    &brush,
-                    windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-                );
-            }
+            let dr = to_d2d_rect(r);
+            rt.DrawText(
+                &wide,
+                fmt,
+                &dr,
+                brush,
+                windows::Win32::Graphics::Direct2D::D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+            );
         }
     }
 }
