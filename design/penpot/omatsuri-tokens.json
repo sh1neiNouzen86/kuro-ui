@@ -1,0 +1,175 @@
+{
+  "$themes": [
+    {
+      "id": "omatsuri-night",
+      "name": "Omatsuri Night",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "omatsuri-night": "enabled"
+      }
+    },
+    {
+      "id": "omatsuri-washi",
+      "name": "Omatsuri Washi",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "omatsuri-washi": "enabled"
+      }
+    },
+    {
+      "id": "native-dark",
+      "name": "Native Dark",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "native-dark": "enabled"
+      }
+    },
+    {
+      "id": "crisp-light",
+      "name": "Crisp Light",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "crisp-light": "enabled"
+      }
+    },
+    {
+      "id": "graphite",
+      "name": "macOS Graphite",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "graphite": "enabled"
+      }
+    },
+    {
+      "id": "tokyo-night",
+      "name": "Tokyo Night",
+      "selectedTokenSets": {
+        "core": "enabled",
+        "tokyo-night": "enabled"
+      }
+    }
+  ],
+  "core": {
+    "spacing": {
+      "xs":  { "$value": "4px",  "$type": "spacing" },
+      "sm":  { "$value": "8px",  "$type": "spacing" },
+      "md":  { "$value": "12px", "$type": "spacing" },
+      "lg":  { "$value": "16px", "$type": "spacing" },
+      "xl":  { "$value": "24px", "$type": "spacing" },
+      "xxl": { "$value": "32px", "$type": "spacing" }
+    },
+    "radius": {
+      "sm":   { "$value": "5px",   "$type": "borderRadius" },
+      "md":   { "$value": "8px",   "$type": "borderRadius" },
+      "lg":   { "$value": "12px",  "$type": "borderRadius" },
+      "pill": { "$value": "999px", "$type": "borderRadius" }
+    },
+    "fontSizes": {
+      "display": { "$value": "24px",   "$type": "fontSizes" },
+      "title":   { "$value": "17.5px", "$type": "fontSizes" },
+      "heading": { "$value": "13.5px", "$type": "fontSizes" },
+      "body":    { "$value": "13px",   "$type": "fontSizes" },
+      "caption": { "$value": "11.5px", "$type": "fontSizes" },
+      "mono":    { "$value": "12px",   "$type": "fontSizes" }
+    },
+    "breakpoints": {
+      "compact-max":  { "$value": "640px", "$type": "dimension" },
+      "medium-max":   { "$value": "960px", "$type": "dimension" },
+      "rail-compact": { "$value": "58px",  "$type": "dimension" },
+      "rail-medium":  { "$value": "192px", "$type": "dimension" },
+      "rail-wide":    { "$value": "228px", "$type": "dimension" }
+    }
+  },
+  "omatsuri-night": {
+    "color": {
+      "bg-canvas":        { "$value": "#141210", "$type": "color", "$description": "Sumi ink canvas" },
+      "bg-sidebar":       { "$value": "#1A1714", "$type": "color" },
+      "bg-surface":       { "$value": "#201C18", "$type": "color", "$description": "Elevated card surface" },
+      "bg-subtle":        { "$value": "#28231D", "$type": "color" },
+      "bg-hover":         { "$value": "#312A23", "$type": "color" },
+      "border":           { "$value": "#383028", "$type": "color", "$description": "Warm timber hairline" },
+      "border-strong":    { "$value": "#4F4337", "$type": "color" },
+      "text-primary":     { "$value": "#F5EFE6", "$type": "color", "$description": "Warm washi text" },
+      "text-secondary":   { "$value": "#BBAEA0", "$type": "color" },
+      "text-muted":       { "$value": "#7E7266", "$type": "color" },
+      "accent":           { "$value": "#E04F33", "$type": "color", "$description": "Torii vermilion (Shu-iro)" },
+      "accent-hover":     { "$value": "#EE6146", "$type": "color" },
+      "accent-secondary": { "$value": "#E8A849", "$type": "color", "$description": "Chochin lantern gold" },
+      "success":          { "$value": "#6FAF6B", "$type": "color", "$description": "Matcha moss" },
+      "warning":          { "$value": "#E8A849", "$type": "color" },
+      "danger":           { "$value": "#D94141", "$type": "color" }
+    }
+  },
+  "omatsuri-washi": {
+    "color": {
+      "bg-canvas":        { "$value": "#F7F3EC", "$type": "color", "$description": "Handmade washi paper" },
+      "bg-sidebar":       { "$value": "#EFE9DF", "$type": "color" },
+      "bg-surface":       { "$value": "#FFFDF9", "$type": "color" },
+      "bg-subtle":        { "$value": "#EBE3D7", "$type": "color" },
+      "bg-hover":         { "$value": "#E3D9CA", "$type": "color" },
+      "border":           { "$value": "#DDD3C4", "$type": "color" },
+      "border-strong":    { "$value": "#C4B6A1", "$type": "color" },
+      "text-primary":     { "$value": "#1C1814", "$type": "color", "$description": "Sumi ink" },
+      "text-secondary":   { "$value": "#5E5448", "$type": "color" },
+      "text-muted":       { "$value": "#8D8071", "$type": "color" },
+      "accent":           { "$value": "#C93B21", "$type": "color", "$description": "Deep Torii vermilion" },
+      "accent-hover":     { "$value": "#B3311A", "$type": "color" },
+      "accent-secondary": { "$value": "#B87A1E", "$type": "color", "$description": "Antique lantern gold" },
+      "success":          { "$value": "#3D7A3A", "$type": "color" },
+      "warning":          { "$value": "#B87A1E", "$type": "color" },
+      "danger":           { "$value": "#C22E2E", "$type": "color" }
+    }
+  },
+  "native-dark": {
+    "color": {
+      "bg-canvas":        { "$value": "#131417", "$type": "color" },
+      "bg-sidebar":       { "$value": "#181A1F", "$type": "color" },
+      "bg-surface":       { "$value": "#1C1E24", "$type": "color" },
+      "border":           { "$value": "#2C303A", "$type": "color" },
+      "text-primary":     { "$value": "#F1F3F7", "$type": "color" },
+      "text-secondary":   { "$value": "#A1A7B5", "$type": "color" },
+      "accent":           { "$value": "#3B82F6", "$type": "color" },
+      "accent-secondary": { "$value": "#38BDF8", "$type": "color" },
+      "success":          { "$value": "#22C55E", "$type": "color" }
+    }
+  },
+  "crisp-light": {
+    "color": {
+      "bg-canvas":        { "$value": "#F5F6F8", "$type": "color" },
+      "bg-sidebar":       { "$value": "#ECEEF2", "$type": "color" },
+      "bg-surface":       { "$value": "#FFFFFF", "$type": "color" },
+      "border":           { "$value": "#DFE2EA", "$type": "color" },
+      "text-primary":     { "$value": "#15171C", "$type": "color" },
+      "text-secondary":   { "$value": "#525866", "$type": "color" },
+      "accent":           { "$value": "#2563EB", "$type": "color" },
+      "accent-secondary": { "$value": "#0284C7", "$type": "color" },
+      "success":          { "$value": "#16A34A", "$type": "color" }
+    }
+  },
+  "graphite": {
+    "color": {
+      "bg-canvas":        { "$value": "#1B1C1E", "$type": "color" },
+      "bg-sidebar":       { "$value": "#212226", "$type": "color" },
+      "bg-surface":       { "$value": "#26282C", "$type": "color" },
+      "border":           { "$value": "#363840", "$type": "color" },
+      "text-primary":     { "$value": "#ECEEF2", "$type": "color" },
+      "text-secondary":   { "$value": "#A6AAB4", "$type": "color" },
+      "accent":           { "$value": "#0A84FF", "$type": "color" },
+      "accent-secondary": { "$value": "#64D2FF", "$type": "color" },
+      "success":          { "$value": "#30D158", "$type": "color" }
+    }
+  },
+  "tokyo-night": {
+    "color": {
+      "bg-canvas":        { "$value": "#1A1B26", "$type": "color" },
+      "bg-sidebar":       { "$value": "#16161E", "$type": "color" },
+      "bg-surface":       { "$value": "#1F2335", "$type": "color" },
+      "border":           { "$value": "#313752", "$type": "color" },
+      "text-primary":     { "$value": "#C0CAF5", "$type": "color" },
+      "text-secondary":   { "$value": "#A9B1D6", "$type": "color" },
+      "accent":           { "$value": "#7AA2F7", "$type": "color" },
+      "accent-secondary": { "$value": "#BB9AF7", "$type": "color" },
+      "success":          { "$value": "#9ECE6A", "$type": "color" }
+    }
+  }
+}

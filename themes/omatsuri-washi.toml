@@ -1,0 +1,35 @@
+# Omatsuri Festival Washi — Warm Washi Paper × Sumi Ink × Deep Torii Vermilion
+name = "Omatsuri Washi"
+is_dark = false
+bg_canvas = "#F7F3EC"
+bg_sidebar = "#EFE9DF"
+bg_surface = "#FFFDF9"
+bg_subtle = "#EBE3D7"
+bg_hover = "#E3D9CA"
+bg_active = "#D8CCB9"
+border = "#DDD3C4"
+border_strong = "#C4B6A1"
+text_primary = "#1C1814"
+text_secondary = "#5E5448"
+text_muted = "#8D8071"
+accent = "#C93B21"
+accent_hover = "#B3311A"
+accent_fg = "#FFFDF9"
+accent_secondary = "#B87A1E"
+success = "#3D7A3A"
+warning = "#B87A1E"
+danger = "#C22E2E"
+
+[space]
+xs = 4.0
+sm = 8.0
+md = 12.0
+lg = 16.0
+xl = 24.0
+xxl = 32.0
+
+[radius]
+sm = 5.0
+md = 8.0
+lg = 12.0
+pill = 999.0

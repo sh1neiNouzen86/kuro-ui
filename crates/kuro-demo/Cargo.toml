@@ -1,0 +1,15 @@
+[package]
+name = "kuro-demo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Omatsuri Festival adaptive desktop app template & showcase built on kuro-ui"
+
+[[bin]]
+name = "kuro-demo"
+path = "src/main.rs"
+
+[dependencies]
+kuro-ui = { path = "../kuro-ui" }

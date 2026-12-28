@@ -1,0 +1,35 @@
+# Omatsuri Festival Night — Sumi Ink × Torii Vermilion × Chōchin Lantern Gold
+name = "Omatsuri Night"
+is_dark = true
+bg_canvas = "#141210"
+bg_sidebar = "#1A1714"
+bg_surface = "#201C18"
+bg_subtle = "#28231D"
+bg_hover = "#312A23"
+bg_active = "#3D342B"
+border = "#383028"
+border_strong = "#4F4337"
+text_primary = "#F5EFE6"
+text_secondary = "#BBAEA0"
+text_muted = "#7E7266"
+accent = "#E04F33"
+accent_hover = "#EE6146"
+accent_fg = "#FFFDF9"
+accent_secondary = "#E8A849"
+success = "#6FAF6B"
+warning = "#E8A849"
+danger = "#D94141"
+
+[space]
+xs = 4.0
+sm = 8.0
+md = 12.0
+lg = 16.0
+xl = 24.0
+xxl = 32.0
+
+[radius]
+sm = 5.0
+md = 8.0
+lg = 12.0
+pill = 999.0
