@@ -14,14 +14,26 @@ int main(void) {
     assert(kuro_grid_columns_for_breakpoint(KURO_BP_EXPANDED, 3) == 3);
 
     KuroColorTokens tokens;
+    KuroLayoutTokens layout;
+    KuroEffectTokens effects;
     bool is_dark = false;
-    assert(kuro_resolve_theme_colors(KURO_THEME_OMATSURI_SUMI, &tokens, &is_dark));
+    assert(kuro_resolve_theme_colors(KURO_THEME_WIN10_FLUENT_DARK, &tokens, &is_dark));
     assert(is_dark == true);
-    assert(tokens.accent.r > 0.8f); /* Torii vermilion #D94A2E */
+    assert(tokens.accent.b > 0.8f); /* Win10 Fluent Azure #0078D4 */
 
-    char* toml = kuro_export_theme_toml(KURO_THEME_OMATSURI_SUMI);
-    assert(toml != NULL && strstr(toml, "#D94A2E") != NULL);
-    printf("[kuro-ui C ABI] Exported Omatsuri Night TOML (%zu bytes)\n", strlen(toml));
+    assert(kuro_resolve_theme_layout_effects(KURO_THEME_WIN10_FLUENT_DARK, &layout, &effects));
+    assert(layout.chrome == KURO_CHROME_FLUENT_NAV_VIEW);
+    assert(effects.backdrop == KURO_BACKDROP_ACRYLIC);
+    assert(effects.reveal_highlight == true);
+
+    assert(kuro_resolve_theme_layout_effects(KURO_THEME_ZED_DARK, &layout, &effects));
+    assert(layout.chrome == KURO_CHROME_TOP_TAB_STRIP);
+    assert(effects.backdrop == KURO_BACKDROP_FLAT);
+    assert(effects.reveal_highlight == false);
+
+    char* toml = kuro_export_theme_toml(KURO_THEME_WIN10_FLUENT_DARK);
+    assert(toml != NULL && strstr(toml, "#0078D4") != NULL && strstr(toml, "fluent-nav-view") != NULL);
+    printf("[kuro-ui C ABI] Exported Win10 Fluent Dark TOML (%zu bytes)\n", strlen(toml));
     kuro_free_string(toml);
 
     printf("[kuro-ui C ABI] All assertions passed cleanly!\n");

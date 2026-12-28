@@ -1,23 +1,37 @@
 use crate::canvas::Canvas;
 use crate::layout::{Breakpoint, Rect};
-use crate::theme::{Theme, ThemePreset};
-use crate::widgets::{InputState, Ui};
+use crate::theme::{BackdropEffect, Color, Theme, ThemePreset};
+use crate::widgets::{InputState, Ui, WindowCommand};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::time::Instant;
 use windows::core::{w, PCSTR, PCWSTR};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, EndPaint, GetDC, GetDeviceCaps, InvalidateRect, ReleaseDC, LOGPIXELSY, PAINTSTRUCT,
+    BeginPaint, EndPaint, GetDC, GetDeviceCaps, InvalidateRect, ReleaseDC, ScreenToClient,
+    LOGPIXELSY, PAINTSTRUCT,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, LoadCursorW,
-    PostQuitMessage, RegisterClassExW, SetProcessDPIAware, ShowWindow, TranslateMessage,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, IDC_ARROW, MSG, SW_SHOW, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
+    GetSystemMetrics, GetWindowRect, IsZoomed, KillTimer, LoadCursorW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SetProcessDPIAware, SetTimer, SetWindowPos, ShowWindow,
+    TranslateMessage, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, HTBOTTOM, HTBOTTOMLEFT,
+    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IDC_ARROW,
+    MSG, NCCALCSIZE_PARAMS, SM_CXFRAME, SM_CXPADDEDBORDER, SWP_FRAMECHANGED, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, WM_ACTIVATE,
+    WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST, WM_PAINT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_TIMER, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+};
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const TIMER_ANIM_ID: usize = 1;
 
 /// Live per-frame metadata passed to every `KuroApp::render` call.
 #[derive(Debug, Clone, Copy)]
@@ -25,18 +39,21 @@ pub struct FrameInfo {
     pub viewport: Rect,
     pub dpi: f32,
     pub scale: f32,
+    pub dt: f32,
     pub breakpoint: Breakpoint,
     pub os_dark: bool,
+    pub is_maximized: bool,
+    pub is_focused: bool,
 }
 
 /// Implement this trait to build a native adaptive desktop app on the `kuro-ui` backbone.
 pub trait KuroApp: 'static {
     fn title(&self) -> &str;
     fn initial_size(&self) -> (u32, u32) {
-        (1080, 720)
+        (1140, 700)
     }
     fn theme_preset(&self) -> ThemePreset {
-        ThemePreset::OmatsuriSumi
+        ThemePreset::Win10FluentDark
     }
     fn custom_theme(&self) -> Option<Theme> {
         None
@@ -45,13 +62,26 @@ pub trait KuroApp: 'static {
     fn render(&mut self, ui: &mut Ui<'_>, info: &FrameInfo);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DwmBackdropState {
+    dark: bool,
+    backdrop: BackdropEffect,
+}
+
 struct Runtime {
     app: Box<dyn KuroApp>,
     canvas: Canvas,
     dpi: f32,
     input: InputState,
     active_slider_id: Option<u64>,
-    last_dark_titlebar: Option<bool>,
+    anims: HashMap<u64, f32>,
+    last_frame: Instant,
+    timer_running: bool,
+    tracking_mouse_leave: bool,
+    is_focused: bool,
+    last_backdrop: Option<DwmBackdropState>,
+    titlebar_height: f32,
+    titlebar_interactive_rects: Vec<Rect>,
 }
 
 thread_local! {
@@ -85,31 +115,119 @@ fn init_dpi() -> f32 {
     }
 }
 
-/// Dynamically applies Win10/11 dark titlebar & Win11 rounded corners via dwmapi.dll (safe no-op on Win7).
-fn apply_dwm_chrome(hwnd: HWND, dark: bool) {
-    unsafe {
-        let Ok(hmod) = LoadLibraryW(w!("dwmapi.dll")) else { return };
-        let Some(proc) = GetProcAddress(hmod, PCSTR(b"DwmSetWindowAttribute\0".as_ptr())) else { return };
-        type DwmFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
-        let f: DwmFn = std::mem::transmute(proc);
+#[repr(C)]
+struct Margins {
+    cx_left: i32,
+    cx_right: i32,
+    cy_top: i32,
+    cy_bottom: i32,
+}
 
-        let val: i32 = if dark { 1 } else { 0 };
-        // DWMWA_USE_IMMERSIVE_DARK_MODE (20 on Win10 2004+/Win11, 19 on Win10 1903)
-        let _ = f(hwnd, 20, &val as *const i32 as *const c_void, 4);
-        let _ = f(hwnd, 19, &val as *const i32 as *const c_void, 4);
+#[repr(C)]
+struct AccentPolicy {
+    accent_state: u32,
+    accent_flags: u32,
+    gradient_color: u32,
+    animation_id: u32,
+}
+
+#[repr(C)]
+struct WindowCompositionAttribData {
+    attrib: u32,
+    pv_data: *mut c_void,
+    cb_data: usize,
+}
+
+/// Dynamically applies Win10 Acrylic (`ACCENT_ENABLE_ACRYLICBLURBEHIND`), DWM dark mode, and
+/// subtle shadow frame extension — degrades gracefully on Win7 with zero hard symbol imports.
+fn apply_dwm_backdrop(hwnd: HWND, theme: &Theme) {
+    unsafe {
+        // 1. DWM dark titlebar & frame shadow margins
+        if let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll")) {
+            if let Some(proc) = GetProcAddress(dwm, PCSTR(b"DwmSetWindowAttribute\0".as_ptr())) {
+                type DwmAttrFn = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+                let f: DwmAttrFn = std::mem::transmute(proc);
+                let val: i32 = if theme.is_dark { 1 } else { 0 };
+                let _ = f(hwnd, 20, &val as *const i32 as *const c_void, 4);
+                let _ = f(hwnd, 19, &val as *const i32 as *const c_void, 4);
+            }
+            if let Some(proc) = GetProcAddress(dwm, PCSTR(b"DwmExtendFrameIntoClientArea\0".as_ptr())) {
+                type DwmExtendFn = unsafe extern "system" fn(HWND, *const Margins) -> i32;
+                let f: DwmExtendFn = std::mem::transmute(proc);
+                let margins = if theme.effects.backdrop == BackdropEffect::Acrylic {
+                    // Full-sheet glass so Direct2D per-pixel alpha controls exactly which panes show Acrylic
+                    Margins {
+                        cx_left: -1,
+                        cx_right: -1,
+                        cy_top: -1,
+                        cy_bottom: -1,
+                    }
+                } else {
+                    // 1px top margin preserves the crisp native Win10 outer drop shadow on borderless windows
+                    Margins {
+                        cx_left: 0,
+                        cx_right: 0,
+                        cy_top: 1,
+                        cy_bottom: 0,
+                    }
+                };
+                let _ = f(hwnd, &margins);
+            }
+        }
+
+        // 2. Windows 10 Real-Time Acrylic Backdrop via user32!SetWindowCompositionAttribute
+        if let Ok(user32) = LoadLibraryW(w!("user32.dll")) {
+            if let Some(proc) =
+                GetProcAddress(user32, PCSTR(b"SetWindowCompositionAttribute\0".as_ptr()))
+            {
+                type SetWcaFn =
+                    unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+                let set_wca: SetWcaFn = std::mem::transmute(proc);
+
+                let mut policy = if theme.effects.backdrop == BackdropEffect::Acrylic {
+                    // Alpha=1 (non-zero required by Win10 1903+ to enable real Gaussian blur)
+                    // while letting Direct2D paint the exact tint + noise per pane!
+                    let tint = theme.colors.bg_sidebar.with_alpha(1.0 / 255.0).to_abgr_u32();
+                    AccentPolicy {
+                        accent_state: 4, // ACCENT_ENABLE_ACRYLICBLURBEHIND
+                        accent_flags: 2,
+                        gradient_color: tint,
+                        animation_id: 0,
+                    }
+                } else {
+                    AccentPolicy {
+                        accent_state: 0, // ACCENT_DISABLED
+                        accent_flags: 0,
+                        gradient_color: 0,
+                        animation_id: 0,
+                    }
+                };
+                let mut data = WindowCompositionAttribData {
+                    attrib: 19, // WCA_ACCENT_POLICY
+                    pv_data: &mut policy as *mut AccentPolicy as *mut c_void,
+                    cb_data: std::mem::size_of::<AccentPolicy>(),
+                };
+                let _ = set_wca(hwnd, &mut data);
+            }
+        }
     }
 }
 
 fn render_frame(hwnd: HWND, rt: &mut Runtime) {
     let mut rc = RECT::default();
-    unsafe {
+    let is_maximized = unsafe {
         let _ = GetClientRect(hwnd, &mut rc);
-    }
+        IsZoomed(hwnd).as_bool()
+    };
     let px_w = (rc.right - rc.left).max(1) as u32;
     let px_h = (rc.bottom - rc.top).max(1) as u32;
     if rt.canvas.ensure_target(hwnd, px_w, px_h).is_err() {
         return;
     }
+
+    let now = Instant::now();
+    let dt = (now - rt.last_frame).as_secs_f32().clamp(0.001, 0.05);
+    rt.last_frame = now;
 
     let scale = rt.dpi / 96.0;
     let dip_w = px_w as f32 / scale;
@@ -120,26 +238,51 @@ fn render_frame(hwnd: HWND, rt: &mut Runtime) {
         .custom_theme()
         .unwrap_or_else(|| Theme::resolve(rt.app.theme_preset()));
 
-    if rt.last_dark_titlebar != Some(theme.is_dark) {
-        apply_dwm_chrome(hwnd, theme.is_dark);
-        rt.last_dark_titlebar = Some(theme.is_dark);
+    let desired_backdrop = DwmBackdropState {
+        dark: theme.is_dark,
+        backdrop: theme.effects.backdrop,
+    };
+    if rt.last_backdrop != Some(desired_backdrop) {
+        apply_dwm_backdrop(hwnd, &theme);
+        rt.last_backdrop = Some(desired_backdrop);
     }
+
+    rt.titlebar_height = theme.layout.titlebar_height;
+    rt.titlebar_interactive_rects.clear();
 
     let info = FrameInfo {
         viewport: Rect::new(0.0, 0.0, dip_w, dip_h),
         dpi: rt.dpi,
         scale,
+        dt,
         breakpoint: Breakpoint::from_width(dip_w),
         os_dark: crate::theme::detect_os_dark_mode(),
+        is_maximized,
+        is_focused: rt.is_focused,
     };
 
-    rt.canvas.begin_draw(theme.colors.bg_canvas);
+    // Transparent clear when DWM Acrylic is active so Acrylic panes let real blurred desktop shine through!
+    let clear_color = if theme.effects.backdrop == BackdropEffect::Acrylic {
+        Color::rgba(0, 0, 0, 0)
+    } else {
+        theme.colors.bg_canvas
+    };
+
+    let mut needs_anim_frame = false;
+    let mut window_cmd = WindowCommand::None;
+
+    rt.canvas.begin_draw(clear_color);
     {
         let mut ui = Ui {
             canvas: &rt.canvas,
             theme,
             input: rt.input,
+            dt,
             active_slider_id: &mut rt.active_slider_id,
+            anims: &mut rt.anims,
+            needs_anim_frame: &mut needs_anim_frame,
+            titlebar_interactive: &mut rt.titlebar_interactive_rects,
+            window_cmd: &mut window_cmd,
         };
         rt.app.render(&mut ui, &info);
     }
@@ -149,11 +292,138 @@ fn render_frame(hwnd: HWND, rt: &mut Runtime) {
     rt.input.mouse_just_pressed = false;
     rt.input.mouse_just_released = false;
     rt.input.wheel_delta = 0.0;
+
+    // On-demand 60fps animation timer: zero idle CPU burn!
+    unsafe {
+        if needs_anim_frame && !rt.timer_running {
+            let _ = SetTimer(hwnd, TIMER_ANIM_ID, 15, None);
+            rt.timer_running = true;
+        } else if !needs_anim_frame && rt.timer_running {
+            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
+            rt.timer_running = false;
+        }
+    }
+
+    // Execute titlebar window command outside borrow
+    unsafe {
+        match window_cmd {
+            WindowCommand::None => {}
+            WindowCommand::Minimize => {
+                let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            }
+            WindowCommand::ToggleMaximize => {
+                if IsZoomed(hwnd).as_bool() {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                } else {
+                    let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+                }
+            }
+            WindowCommand::Close => {
+                let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+unsafe fn handle_nchittest(hwnd: HWND, lparam: LPARAM) -> LRESULT {
+    let sx = (lparam.0 & 0xFFFF) as i16 as i32;
+    let sy = ((lparam.0 >> 16) & 0xFFFF) as i16 as i32;
+    let mut pt = POINT { x: sx, y: sy };
+    let mut win_rc = RECT::default();
+    let _ = GetWindowRect(hwnd, &mut win_rc);
+
+    let maximized = IsZoomed(hwnd).as_bool();
+    if !maximized {
+        let border = 6;
+        let left = sx < win_rc.left + border;
+        let right = sx >= win_rc.right - border;
+        let top = sy < win_rc.top + border;
+        let bottom = sy >= win_rc.bottom - border;
+        if top && left {
+            return LRESULT(HTTOPLEFT as isize);
+        }
+        if top && right {
+            return LRESULT(HTTOPRIGHT as isize);
+        }
+        if bottom && left {
+            return LRESULT(HTBOTTOMLEFT as isize);
+        }
+        if bottom && right {
+            return LRESULT(HTBOTTOMRIGHT as isize);
+        }
+        if top {
+            return LRESULT(HTTOP as isize);
+        }
+        if bottom {
+            return LRESULT(HTBOTTOM as isize);
+        }
+        if left {
+            return LRESULT(HTLEFT as isize);
+        }
+        if right {
+            return LRESULT(HTRIGHT as isize);
+        }
+    }
+
+    let _ = ScreenToClient(hwnd, &mut pt);
+    let mut is_caption = false;
+    RT.with(|cell| {
+        if let Ok(b) = cell.try_borrow() {
+            if let Some(rt) = b.as_ref() {
+                let scale = rt.dpi / 96.0;
+                let dx = pt.x as f32 / scale;
+                let dy = pt.y as f32 / scale;
+                if dy >= 0.0 && dy < rt.titlebar_height {
+                    let over_interactive = rt
+                        .titlebar_interactive_rects
+                        .iter()
+                        .any(|r| r.contains(dx, dy));
+                    if !over_interactive {
+                        is_caption = true;
+                    }
+                }
+            }
+        }
+    });
+
+    if is_caption {
+        LRESULT(HTCAPTION as isize)
+    } else {
+        LRESULT(HTCLIENT as isize)
+    }
 }
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        WM_NCCALCSIZE => {
+            if wparam.0 != 0 {
+                // Keep maximized windows strictly within the monitor work area
+                if IsZoomed(hwnd).as_bool() {
+                    let params = &mut *(lparam.0 as *mut NCCALCSIZE_PARAMS);
+                    let pad = GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                    params.rgrc[0].left += pad;
+                    params.rgrc[0].top += pad;
+                    params.rgrc[0].right -= pad;
+                    params.rgrc[0].bottom -= pad;
+                }
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_NCHITTEST => handle_nchittest(hwnd, lparam),
+        WM_ACTIVATE => {
+            let active = (wparam.0 & 0xFFFF) != 0;
+            RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.is_focused = active;
+                    }
+                }
+            });
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
         WM_SIZE => {
             let w = (lparam.0 & 0xFFFF) as u32;
             let h = ((lparam.0 >> 16) & 0xFFFF) as u32;
@@ -181,18 +451,54 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
+            RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.last_backdrop = None;
+                    }
+                }
+            });
             let _ = InvalidateRect(hwnd, None, false);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
             let px = (lparam.0 & 0xFFFF) as i16 as f32;
             let py = ((lparam.0 >> 16) & 0xFFFF) as i16 as f32;
+            let mut need_track = false;
             RT.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
                     if let Some(rt) = b.as_mut() {
                         let scale = rt.dpi / 96.0;
                         rt.input.mouse_x = px / scale;
                         rt.input.mouse_y = py / scale;
+                        rt.input.mouse_inside = true;
+                        if !rt.tracking_mouse_leave {
+                            rt.tracking_mouse_leave = true;
+                            need_track = true;
+                        }
+                    }
+                }
+            });
+            if need_track {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.tracking_mouse_leave = false;
+                        rt.input.mouse_inside = false;
+                        rt.input.mouse_x = -9999.0;
+                        rt.input.mouse_y = -9999.0;
                     }
                 }
             });
@@ -237,7 +543,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_KEYDOWN => {
             let vk = (wparam.0 & 0xFFFF) as u32;
-            let ctrl = (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x11) as u16 & 0x8000) != 0;
+            let ctrl = (GetKeyState(0x11) as u16 & 0x8000) != 0;
             RT.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
                     if let Some(rt) = b.as_mut() {
@@ -246,6 +552,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 }
             });
             let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            if wparam.0 == TIMER_ANIM_ID {
+                let _ = InvalidateRect(hwnd, None, false);
+            }
             LRESULT(0)
         }
         WM_PAINT => {
@@ -262,6 +574,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => {
+            let _ = KillTimer(hwnd, TIMER_ANIM_ID);
             RT.with(|cell| {
                 let _ = cell.try_borrow_mut().map(|mut b| b.take());
             });
@@ -272,7 +585,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
     }
 }
 
-/// Runs a `KuroApp` natively on Windows 7, 10, or 11 with hardware-accelerated Direct2D/DirectWrite.
+/// Runs a `KuroApp` natively on Windows 7, 10, or 11 with Direct2D/DirectWrite + Win10 Acrylic.
 pub fn run(app: impl KuroApp) -> windows::core::Result<()> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -281,7 +594,7 @@ pub fn run(app: impl KuroApp) -> windows::core::Result<()> {
     let canvas = Canvas::new(dpi)?;
     let (init_w, init_h) = app.initial_size();
     let title_w = wide(app.title());
-    let cls_w = wide("KuroUiWindowClass");
+    let cls_w = wide("KuroUiFluentWindowClass");
 
     let rt = Runtime {
         app: Box::new(app),
@@ -289,7 +602,14 @@ pub fn run(app: impl KuroApp) -> windows::core::Result<()> {
         dpi,
         input: InputState::default(),
         active_slider_id: None,
-        last_dark_titlebar: None,
+        anims: HashMap::new(),
+        last_frame: Instant::now(),
+        timer_running: false,
+        tracking_mouse_leave: false,
+        is_focused: true,
+        last_backdrop: None,
+        titlebar_height: 32.0,
+        titlebar_interactive_rects: Vec::with_capacity(16),
     };
     RT.with(|cell| *cell.borrow_mut() = Some(rt));
 
@@ -297,7 +617,7 @@ pub fn run(app: impl KuroApp) -> windows::core::Result<()> {
         let hinst = GetModuleHandleW(None)?;
         let wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_HREDRAW | CS_VREDRAW,
+            style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst.into(),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
@@ -322,6 +642,16 @@ pub fn run(app: impl KuroApp) -> windows::core::Result<()> {
             None,
         )?;
 
+        // Trigger initial WM_NCCALCSIZE so the custom borderless Fluent frame takes effect immediately
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+        );
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = InvalidateRect(hwnd, None, false);
 

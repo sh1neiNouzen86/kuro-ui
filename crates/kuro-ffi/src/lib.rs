@@ -1,4 +1,6 @@
-use kuro_ui::{detect_os_dark_mode, Breakpoint, ColorTokens, Theme, ThemePreset};
+use kuro_ui::{
+    detect_os_dark_mode, Breakpoint, ColorTokens, EffectTokens, LayoutTokens, Theme, ThemePreset,
+};
 use std::ffi::{c_char, CString};
 use std::ptr;
 
@@ -6,11 +8,11 @@ static VERSION_CSTR: &[u8] = concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes()
 
 fn preset_from_u32(v: u32) -> Option<ThemePreset> {
     match v {
-        0 => Some(ThemePreset::OmatsuriSumi),
-        1 => Some(ThemePreset::OmatsuriWashi),
-        2 => Some(ThemePreset::ZedDark),
-        3 => Some(ThemePreset::WinUiDark),
-        4 => Some(ThemePreset::WinUiLight),
+        0 => Some(ThemePreset::Win10FluentDark),
+        1 => Some(ThemePreset::Win10FluentLight),
+        2 => Some(ThemePreset::OmatsuriSumi),
+        3 => Some(ThemePreset::OmatsuriWashi),
+        4 => Some(ThemePreset::ZedDark),
         5 => Some(ThemePreset::System),
         _ => None,
     }
@@ -26,7 +28,7 @@ fn bp_from_u32(v: u32) -> Breakpoint {
 
 #[no_mangle]
 pub extern "C" fn kuro_abi_version() -> u32 {
-    1
+    2
 }
 
 #[no_mangle]
@@ -70,6 +72,25 @@ pub unsafe extern "C" fn kuro_resolve_theme_colors(
     *out_colors = theme.colors;
     if !out_is_dark.is_null() {
         *out_is_dark = theme.is_dark;
+    }
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kuro_resolve_theme_layout_effects(
+    preset: u32,
+    out_layout: *mut LayoutTokens,
+    out_effects: *mut EffectTokens,
+) -> bool {
+    let Some(p) = preset_from_u32(preset) else {
+        return false;
+    };
+    let theme = Theme::resolve(p);
+    if !out_layout.is_null() {
+        *out_layout = theme.layout;
+    }
+    if !out_effects.is_null() {
+        *out_effects = theme.effects;
     }
     true
 }

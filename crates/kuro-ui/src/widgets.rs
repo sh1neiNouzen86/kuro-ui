@@ -1,15 +1,25 @@
-use crate::canvas::{Canvas, TextAlign, TextStyle};
-use crate::layout::Rect;
-use crate::theme::{Color, Theme};
+use crate::canvas::{Canvas, IconKind, TextAlign, TextStyle};
+use crate::layout::{Breakpoint, Rect};
+use crate::theme::{BackdropEffect, ChromeStyle, Color, Theme};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InputState {
     pub mouse_x: f32,
     pub mouse_y: f32,
+    pub mouse_inside: bool,
     pub mouse_down: bool,
     pub mouse_just_pressed: bool,
     pub mouse_just_released: bool,
     pub wheel_delta: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCommand {
+    None,
+    Minimize,
+    ToggleMaximize,
+    Close,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,12 +39,44 @@ pub enum Tone {
     Danger,
 }
 
-/// Zero-slop Zed / WinUI / Muji desktop UI primitive context over Direct2D + DirectWrite.
+#[derive(Debug, Clone, Copy)]
+pub struct NavItem<'a> {
+    pub label: &'a str,
+    pub icon: IconKind,
+}
+
+/// Result of rendering the theme-adaptive application shell.
+#[derive(Debug, Clone, Copy)]
+pub struct ShellLayout {
+    /// Main client content rect (right of NavigationView in Fluent mode, below top bar in TopTabStrip mode).
+    pub content: Rect,
+    /// Slim status bar rect along the bottom of the content region.
+    pub status_bar: Rect,
+    /// True if the user clicked the quick theme cycle trigger in the chrome.
+    pub theme_cycled: bool,
+}
+
+/// Stable FNV-1a 64-bit ID helper for smooth animation keys.
+pub fn anim_id(key: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in key.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Adaptive desktop UI context over Direct2D + DirectWrite with Win10 Fluent Acrylic, Reveal, and Motion.
 pub struct Ui<'a> {
     pub canvas: &'a Canvas,
     pub theme: Theme,
     pub input: InputState,
+    pub dt: f32,
     pub active_slider_id: &'a mut Option<u64>,
+    pub anims: &'a mut HashMap<u64, f32>,
+    pub needs_anim_frame: &'a mut bool,
+    pub titlebar_interactive: &'a mut Vec<Rect>,
+    pub window_cmd: &'a mut WindowCommand,
 }
 
 impl<'a> Ui<'a> {
@@ -50,116 +92,549 @@ impl<'a> Ui<'a> {
     }
 
     pub fn is_hovered(&self, r: Rect) -> bool {
-        r.contains(self.input.mouse_x, self.input.mouse_y)
+        self.input.mouse_inside && r.contains(self.input.mouse_x, self.input.mouse_y)
     }
 
     pub fn clicked(&self, r: Rect) -> bool {
         self.input.mouse_just_released && self.is_hovered(r)
     }
 
+    /// Registers an interactive rect inside the integrated titlebar so WM_NCHITTEST keeps it clickable.
+    pub fn reserve_titlebar_hit(&mut self, r: Rect) {
+        self.titlebar_interactive.push(r);
+    }
+
+    /// Frame-rate-independent exponential Fluent motion damper. Automatically drives the 60fps timer
+    /// only while moving and stops at 0% idle CPU once settled.
+    pub fn animate_speed(&mut self, id: u64, target: f32, speed: f32) -> f32 {
+        let cur = *self.anims.entry(id).or_insert(target);
+        let diff = target - cur;
+        if diff.abs() < 0.0025 {
+            self.anims.insert(id, target);
+            return target;
+        }
+        let factor = 1.0 - (-speed.max(1.0) * self.dt).exp();
+        let next = cur + diff * factor;
+        self.anims.insert(id, next);
+        *self.needs_anim_frame = true;
+        next
+    }
+
+    pub fn animate(&mut self, id: u64, target: f32) -> f32 {
+        let speed = self.theme.effects.motion_speed;
+        self.animate_speed(id, target, speed)
+    }
+
+    /// Resets an animated value immediately (e.g., to trigger an entrance slide when switching pages).
+    pub fn set_anim(&mut self, id: u64, value: f32) {
+        self.anims.insert(id, value);
+        *self.needs_anim_frame = true;
+    }
+
     pub fn hairline_h(&self, x1: f32, x2: f32, y: f32) {
-        self.canvas.draw_line(x1, y, x2, y, 1.0, self.theme.colors.border);
+        self.canvas
+            .draw_line(x1, y, x2, y, 1.0, self.theme.colors.border);
     }
 
     pub fn hairline_v(&self, x: f32, y1: f32, y2: f32) {
-        self.canvas.draw_line(x, y1, x, y2, 1.0, self.theme.colors.border);
+        self.canvas
+            .draw_line(x, y1, x, y2, 1.0, self.theme.colors.border);
     }
 
-    /// Zed / WinUI Photos flat top tab & command strip (38dp tall, 1px bottom hairline, zero bloat).
-    pub fn top_bar(
-        &self,
-        r: Rect,
-        brand: &str,
-        tabs: &[&str],
-        active_tab: &mut usize,
-        right_pill: &str,
-    ) -> bool {
+    /// Paints an Acrylic / PaperGrain / Flat navigation or sidebar material pane.
+    pub fn fill_material_pane(&self, r: Rect) {
         let c = self.theme.colors;
-        self.canvas.fill_rect(r, c.bg_sidebar);
-        self.hairline_h(r.x, r.right(), r.bottom() - 0.5);
-
-        // Brand seal (minimal square + name)
-        let seal = Rect::new(r.x + 12.0, r.y + (r.h - 20.0) * 0.5, 20.0, 20.0);
-        self.canvas.fill_rounded_rect(seal, 4.0, c.accent);
-        self.canvas.draw_text("祭", seal, TextStyle::Caption, TextAlign::Center, true, c.accent_fg);
-
-        let brand_r = Rect::new(seal.right() + 8.0, r.y, 92.0, r.h);
-        self.canvas.draw_text(brand, brand_r, TextStyle::Heading, TextAlign::Left, true, c.text_primary);
-        self.hairline_v(brand_r.right() + 4.0, r.y + 9.0, r.bottom() - 9.0);
-
-        // Flat underline tabs (Zed / WinUI style)
-        let mut tx = brand_r.right() + 14.0;
-        for (i, &label) in tabs.iter().enumerate() {
-            let tw = (label.len() as f32 * 7.6 + 24.0).max(66.0);
-            let tr = Rect::new(tx, r.y, tw, r.h);
-            let is_sel = *active_tab == i;
-            let hov = self.is_hovered(tr);
-
-            if hov && !is_sel {
-                self.canvas.fill_rect(Rect::new(tr.x, tr.y + 5.0, tr.w, tr.h - 10.0), c.bg_hover);
+        let fx = self.theme.effects;
+        match fx.backdrop {
+            BackdropEffect::Acrylic => {
+                // Translucent tint over real DWM GPU Gaussian blur
+                self.canvas
+                    .fill_rect(r, c.bg_sidebar.with_alpha(fx.acrylic_tint_opacity));
+                // Subtle Fluent luminosity gradient (gentle top rim sheen)
+                let sheen = if self.theme.is_dark {
+                    Color::rgba(255, 255, 255, 11)
+                } else {
+                    Color::rgba(255, 255, 255, 58)
+                };
+                self.canvas
+                    .fill_linear_gradient_v(r, sheen, Color::rgba(255, 255, 255, 0));
+                // Authentic fine Acrylic monochrome noise grain
+                self.canvas.fill_noise_overlay(r, fx.noise_opacity);
             }
-            self.canvas.draw_text(
-                label,
-                tr,
-                if is_sel { TextStyle::BodyStrong } else { TextStyle::Body },
-                TextAlign::Center,
-                true,
-                if is_sel { c.text_primary } else { c.text_secondary },
+            BackdropEffect::PaperGrain => {
+                self.canvas.fill_rect(r, c.bg_sidebar);
+                self.canvas.fill_noise_overlay(r, fx.noise_opacity);
+            }
+            BackdropEffect::Flat => {
+                self.canvas.fill_rect(r, c.bg_sidebar);
+            }
+        }
+    }
+
+    /// Paints the opaque primary content canvas (so Acrylic never reduces text legibility).
+    pub fn fill_content_canvas(&self, r: Rect) {
+        self.canvas.fill_rect(r, self.theme.colors.bg_canvas);
+        if self.theme.effects.backdrop == BackdropEffect::PaperGrain {
+            self.canvas
+                .fill_noise_overlay(r, self.theme.effects.noise_opacity * 0.7);
+        }
+    }
+
+    /// Applies authentic Windows 10 Fluent Reveal Highlight:
+    /// 1) Proximity Reveal Border (illuminates 1px border of nearby controls around cursor)
+    /// 2) Hover Reveal Spotlight (radial light cone following cursor inside hovered control)
+    pub fn apply_reveal(&self, r: Rect, radius: f32, hovered: bool, pressed: bool) {
+        let fx = self.theme.effects;
+        if !fx.reveal_highlight || !self.input.mouse_inside {
+            return;
+        }
+        let light = if self.theme.is_dark {
+            Color::rgb(255, 255, 255)
+        } else {
+            Color::rgb(0, 0, 0)
+        };
+
+        if hovered {
+            let fill_a = if pressed {
+                fx.reveal_fill_alpha * 1.45
+            } else {
+                fx.reveal_fill_alpha
+            };
+            self.canvas.fill_reveal_spotlight(
+                r,
+                radius,
+                self.input.mouse_x,
+                self.input.mouse_y,
+                fx.reveal_fill_radius,
+                light.with_alpha(fill_a),
             );
-            if is_sel {
-                // Crisp 2px bottom indicator
-                self.canvas.fill_rect(Rect::new(tr.x + 8.0, r.bottom() - 2.0, tr.w - 16.0, 2.0), c.accent);
-            }
-            if self.clicked(tr) {
-                *active_tab = i;
-            }
-            tx += tw + 2.0;
         }
 
-        // Right-aligned quiet theme/action pill
-        let pill_w = (right_pill.len() as f32 * 6.8 + 26.0).max(96.0);
-        let pill_r = Rect::new(r.right() - pill_w - 12.0, r.y + (r.h - 24.0) * 0.5, pill_w, 24.0);
-        let hov = self.is_hovered(pill_r);
-        self.canvas.fill_rounded_rect(
-            pill_r,
-            self.theme.radius.md,
-            if hov { c.bg_hover } else { c.bg_subtle },
+        let border_a = if pressed {
+            (fx.reveal_border_alpha * 1.35).min(0.85)
+        } else {
+            fx.reveal_border_alpha
+        };
+        self.canvas.stroke_reveal_border(
+            r,
+            radius,
+            1.0,
+            self.input.mouse_x,
+            self.input.mouse_y,
+            fx.reveal_border_radius,
+            light.with_alpha(border_a),
         );
-        self.canvas.stroke_rounded_rect(pill_r, self.theme.radius.md, 1.0, c.border);
-        self.canvas.draw_text(right_pill, pill_r, TextStyle::Caption, TextAlign::Center, true, c.text_secondary);
-        self.clicked(pill_r)
     }
 
-    /// Slim 24dp bottom status bar (Zed / Ghostty / WinUI style).
+    /// Native Windows 10 seamless caption buttons (Minimize, Maximize/Restore, Close).
+    pub fn window_caption_buttons(&mut self, titlebar: Rect, is_maximized: bool) {
+        let c = self.theme.colors;
+        let btn_w = 46.0;
+        let btn_h = titlebar.h;
+        let close_r = Rect::new(titlebar.right() - btn_w, titlebar.y, btn_w, btn_h);
+        let max_r = Rect::new(close_r.x - btn_w, titlebar.y, btn_w, btn_h);
+        let min_r = Rect::new(max_r.x - btn_w, titlebar.y, btn_w, btn_h);
+
+        self.reserve_titlebar_hit(min_r);
+        self.reserve_titlebar_hit(max_r);
+        self.reserve_titlebar_hit(close_r);
+
+        let buttons = [
+            (min_r, IconKind::Minimize, anim_id("cap_min"), false, WindowCommand::Minimize),
+            (
+                max_r,
+                if is_maximized { IconKind::Restore } else { IconKind::Maximize },
+                anim_id("cap_max"),
+                false,
+                WindowCommand::ToggleMaximize,
+            ),
+            (close_r, IconKind::Close, anim_id("cap_close"), true, WindowCommand::Close),
+        ];
+
+        for (r, icon, aid, is_close, cmd) in buttons {
+            let hov = self.is_hovered(r);
+            let t = self.animate_speed(aid, if hov { 1.0 } else { 0.0 }, 24.0);
+            if t > 0.01 {
+                let bg = if is_close {
+                    Color::hex(0xE81123).with_alpha(t)
+                } else if self.theme.is_dark {
+                    Color::rgba(255, 255, 255, (28.0 * t) as u8)
+                } else {
+                    Color::rgba(0, 0, 0, (20.0 * t) as u8)
+                };
+                self.canvas.fill_rect(r, bg);
+            }
+            let fg = if is_close && t > 0.4 {
+                Color::hex(0xFFFFFF)
+            } else {
+                c.text_primary.lerp(c.text_secondary, 1.0 - t)
+            };
+            self.canvas.draw_icon(icon, r, fg);
+            if self.clicked(r) {
+                *self.window_cmd = cmd;
+            }
+        }
+    }
+
+    /// Theme-adaptive application shell:
+    /// - `ChromeStyle::FluentNavView` (Win10 Fluent Dark/Light/System): Full-height collapsible Acrylic
+    ///   NavigationView extending into the integrated 32px titlebar, gliding 3px accent indicator, Reveal Highlight!
+    /// - `ChromeStyle::TopTabStrip` (Omatsuri Sumi/Washi, Zed Dark): Integrated frameless top tab bar + flat canvas!
+    pub fn app_shell(
+        &mut self,
+        viewport: Rect,
+        brand: &str,
+        nav_items: &[NavItem<'_>],
+        active_nav: &mut usize,
+        nav_expanded: &mut bool,
+        theme_label: &str,
+        bp: Breakpoint,
+        is_maximized: bool,
+        is_focused: bool,
+    ) -> ShellLayout {
+        let lay = self.theme.layout;
+        let c = self.theme.colors;
+        let mut theme_cycled = false;
+
+        match lay.chrome {
+            ChromeStyle::FluentNavView => {
+                // Smoothly animated NavigationView width (auto-collapses on Compact breakpoint)
+                let want_open = *nav_expanded && bp != Breakpoint::Compact;
+                let target_w = if want_open {
+                    lay.nav_width_expanded
+                } else {
+                    lay.nav_width_compact
+                };
+                let nav_w = self.animate(anim_id("fluent_nav_w"), target_w);
+                let expand_alpha = ((nav_w - lay.nav_width_compact)
+                    / (lay.nav_width_expanded - lay.nav_width_compact).max(1.0))
+                .clamp(0.0, 1.0);
+
+                let nav_rect = Rect::new(viewport.x, viewport.y, nav_w, viewport.h);
+                let right_rect = Rect::new(
+                    viewport.x + nav_w,
+                    viewport.y,
+                    (viewport.w - nav_w).max(0.0),
+                    viewport.h,
+                );
+
+                // 1. Acrylic left pane (full height from y=0 to bottom) + solid right canvas
+                self.fill_material_pane(nav_rect);
+                self.fill_content_canvas(right_rect);
+                self.hairline_v(nav_rect.right() - 0.5, nav_rect.y, nav_rect.bottom());
+
+                // 2. Integrated 32px Win10 Titlebar across full width
+                let titlebar = Rect::new(viewport.x, viewport.y, viewport.w, lay.titlebar_height);
+                // Brand title inside top-left of Acrylic pane (fade gracefully when collapsed)
+                let title_color = if is_focused {
+                    c.text_primary
+                } else {
+                    c.text_muted
+                };
+                if expand_alpha > 0.15 {
+                    self.canvas.draw_text(
+                        brand,
+                        Rect::new(nav_rect.x + 16.0, titlebar.y, (nav_w - 24.0).max(0.0), titlebar.h),
+                        TextStyle::Caption,
+                        TextAlign::Left,
+                        true,
+                        title_color.with_alpha(expand_alpha),
+                    );
+                } else {
+                    // Minimal accent square badge when collapsed
+                    let b = Rect::new(nav_rect.x + 17.0, titlebar.y + 9.0, 14.0, 14.0);
+                    self.canvas.fill_rounded_rect(b, 2.0, c.accent);
+                }
+                self.window_caption_buttons(titlebar, is_maximized);
+
+                // 3. Hamburger Toggle Button (48x40dp right under titlebar — iconic Win10 NavigationView!)
+                let ham_r = Rect::new(nav_rect.x + 4.0, titlebar.bottom() + 4.0, 40.0, 38.0);
+                let ham_hov = self.is_hovered(ham_r);
+                let ham_down = ham_hov && self.input.mouse_down;
+                if ham_hov {
+                    self.canvas
+                        .fill_rounded_rect(ham_r, self.theme.radius.sm, c.bg_hover.with_alpha(0.55));
+                }
+                self.apply_reveal(ham_r, self.theme.radius.sm, ham_hov, ham_down);
+                self.canvas.draw_icon(IconKind::Hamburger, ham_r, c.text_primary);
+                if self.clicked(ham_r) {
+                    *nav_expanded = !*nav_expanded;
+                }
+
+                // 4. Nav Destinations + Gliding 3px Fluent Vertical Accent Indicator
+                let list_top = ham_r.bottom() + 8.0;
+                let item_h = lay.row_height;
+                let item_gap = 2.0;
+
+                // Animated vertical position of the active 3px pill!
+                let target_pill_y = list_top + (*active_nav as f32) * (item_h + item_gap) + 8.0;
+                let pill_y = self.animate_speed(anim_id("fluent_nav_pill_y"), target_pill_y, 20.0);
+
+                for (i, item) in nav_items.iter().enumerate() {
+                    let iy = list_top + (i as f32) * (item_h + item_gap);
+                    let r = Rect::new(nav_rect.x + 4.0, iy, (nav_rect.w - 8.0).max(0.0), item_h);
+                    let sel = *active_nav == i;
+                    let hov = self.is_hovered(r);
+                    let down = hov && self.input.mouse_down;
+                    let hov_t = self.animate_speed(
+                        anim_id(&format!("nav_hov_{}", i)),
+                        if sel || hov { 1.0 } else { 0.0 },
+                        20.0,
+                    );
+
+                    if sel {
+                        self.canvas.fill_rounded_rect(
+                            r,
+                            self.theme.radius.sm,
+                            c.bg_active.with_alpha(0.65),
+                        );
+                    } else if hov_t > 0.01 {
+                        self.canvas.fill_rounded_rect(
+                            r,
+                            self.theme.radius.sm,
+                            c.bg_hover.with_alpha(0.50 * hov_t),
+                        );
+                    }
+
+                    // Win10 Reveal Highlight across ALL nav rows!
+                    self.apply_reveal(r, self.theme.radius.sm, hov, down);
+
+                    // Icon (always centered in the 40dp left rail slot!)
+                    let icon_r = Rect::new(r.x, r.y, 40.0, r.h);
+                    let fg = if sel {
+                        c.text_primary
+                    } else if hov {
+                        c.text_primary
+                    } else {
+                        c.text_secondary
+                    };
+                    self.canvas.draw_icon(item.icon, icon_r, fg);
+
+                    // Label fades cleanly as the pane expands/collapses
+                    if expand_alpha > 0.08 {
+                        let lbl_r = Rect::new(
+                            r.x + 44.0,
+                            r.y,
+                            (r.w - 52.0).max(0.0),
+                            r.h,
+                        );
+                        self.canvas.draw_text(
+                            item.label,
+                            lbl_r,
+                            if sel { TextStyle::BodyStrong } else { TextStyle::Body },
+                            TextAlign::Left,
+                            true,
+                            fg.with_alpha(expand_alpha),
+                        );
+                    }
+
+                    if self.clicked(r) && *active_nav != i {
+                        *active_nav = i;
+                        // Trigger Win10 Entrance Drill-In slide on page switch!
+                        self.set_anim(anim_id("page_entrance"), 0.0);
+                    }
+                }
+
+                // Draw the gliding 3px Win10 Fluent accent bar on top
+                self.canvas.fill_rounded_rect(
+                    Rect::new(nav_rect.x + 4.0, pill_y, 3.0, item_h - 16.0),
+                    1.5,
+                    c.accent,
+                );
+
+                // 5. Bottom-pinned Theme Switcher Footer inside the Acrylic Pane
+                let foot_r = Rect::new(
+                    nav_rect.x + 4.0,
+                    nav_rect.bottom() - item_h - 8.0,
+                    (nav_rect.w - 8.0).max(0.0),
+                    item_h,
+                );
+                self.hairline_h(nav_rect.x + 10.0, nav_rect.right() - 10.0, foot_r.y - 4.0);
+                let f_hov = self.is_hovered(foot_r);
+                let f_down = f_hov && self.input.mouse_down;
+                if f_hov {
+                    self.canvas
+                        .fill_rounded_rect(foot_r, self.theme.radius.sm, c.bg_hover.with_alpha(0.55));
+                }
+                self.apply_reveal(foot_r, self.theme.radius.sm, f_hov, f_down);
+                self.canvas
+                    .draw_icon(IconKind::Sparkle, Rect::new(foot_r.x, foot_r.y, 40.0, foot_r.h), c.accent);
+                if expand_alpha > 0.1 {
+                    self.canvas.draw_text(
+                        theme_label,
+                        Rect::new(foot_r.x + 44.0, foot_r.y, (foot_r.w - 52.0).max(0.0), foot_r.h),
+                        TextStyle::Caption,
+                        TextAlign::Left,
+                        true,
+                        c.text_secondary.with_alpha(expand_alpha),
+                    );
+                }
+                if self.clicked(foot_r) {
+                    theme_cycled = true;
+                }
+
+                // Split right canvas into [titlebar strip | main workspace | slim status bar]
+                let (right_title, right_body) = right_rect.split_top(lay.titlebar_height, 0.0);
+                self.hairline_h(right_title.x, right_title.right(), right_title.bottom() - 0.5);
+                let (content, status_bar) = right_body.split_bottom(lay.status_bar_height, 0.0);
+
+                // Outer 1px subtle window frame border (essential on dark borderless Win10 windows!)
+                if !is_maximized {
+                    let frame_border = if is_focused {
+                        c.accent.with_alpha(0.45)
+                    } else {
+                        c.border_strong.with_alpha(0.55)
+                    };
+                    self.canvas.stroke_rounded_rect(viewport, 0.0, 1.0, frame_border);
+                }
+
+                ShellLayout {
+                    content,
+                    status_bar,
+                    theme_cycled,
+                }
+            }
+
+            ChromeStyle::TopTabStrip => {
+                // Opaque editorial / pro-tool top tab chrome (Omatsuri Sumi/Washi & Zed Dark)
+                self.fill_content_canvas(viewport);
+                let bar_h = lay.titlebar_height + 6.0;
+                let (top_r, rest) = viewport.split_top(bar_h, 0.0);
+                let (content, status_bar) = rest.split_bottom(lay.status_bar_height, 0.0);
+
+                self.fill_material_pane(top_r);
+                self.hairline_h(top_r.x, top_r.right(), top_r.bottom() - 0.5);
+
+                // Brand seal + title
+                let seal = Rect::new(top_r.x + 12.0, top_r.y + (top_r.h - 20.0) * 0.5, 20.0, 20.0);
+                self.canvas.fill_rounded_rect(seal, 4.0, c.accent);
+                self.canvas.draw_text("祭", seal, TextStyle::Caption, TextAlign::Center, true, c.accent_fg);
+                let brand_w = (brand.len() as f32 * 7.8 + 10.0).max(88.0);
+                let brand_r = Rect::new(seal.right() + 8.0, top_r.y, brand_w, top_r.h);
+                self.canvas.draw_text(brand, brand_r, TextStyle::Heading, TextAlign::Left, true, c.text_primary);
+                self.hairline_v(brand_r.right() + 4.0, top_r.y + 9.0, top_r.bottom() - 9.0);
+
+                // Flat underline tabs (registered as clickable inside titlebar!)
+                let mut tx = brand_r.right() + 14.0;
+                for (i, item) in nav_items.iter().enumerate() {
+                    let tw = (item.label.len() as f32 * 7.6 + 26.0).max(68.0);
+                    let tr = Rect::new(tx, top_r.y, tw, top_r.h);
+                    self.reserve_titlebar_hit(tr);
+                    let sel = *active_nav == i;
+                    let hov = self.is_hovered(tr);
+                    if hov && !sel {
+                        self.canvas.fill_rect(Rect::new(tr.x, tr.y + 5.0, tr.w, tr.h - 10.0), c.bg_hover);
+                    }
+                    self.canvas.draw_text(
+                        item.label,
+                        tr,
+                        if sel { TextStyle::BodyStrong } else { TextStyle::Body },
+                        TextAlign::Center,
+                        true,
+                        if sel { c.text_primary } else { c.text_secondary },
+                    );
+                    if sel {
+                        self.canvas.fill_rect(Rect::new(tr.x + 8.0, top_r.bottom() - 2.0, tr.w - 16.0, 2.0), c.accent);
+                    }
+                    if self.clicked(tr) && *active_nav != i {
+                        *active_nav = i;
+                        self.set_anim(anim_id("page_entrance"), 0.0);
+                    }
+                    tx += tw + 2.0;
+                }
+
+                // Right theme pill (left of the 3 caption buttons)
+                let cap_total = 46.0 * 3.0;
+                let pill_w = (theme_label.len() as f32 * 6.6 + 24.0).max(108.0);
+                let pill_r = Rect::new(
+                    top_r.right() - cap_total - pill_w - 10.0,
+                    top_r.y + (top_r.h - 24.0) * 0.5,
+                    pill_w,
+                    24.0,
+                );
+                self.reserve_titlebar_hit(pill_r);
+                let p_hov = self.is_hovered(pill_r);
+                self.canvas.fill_rounded_rect(
+                    pill_r,
+                    self.theme.radius.md,
+                    if p_hov { c.bg_hover } else { c.bg_subtle },
+                );
+                self.canvas.stroke_rounded_rect(pill_r, self.theme.radius.md, 1.0, c.border);
+                self.canvas.draw_text(theme_label, pill_r, TextStyle::Caption, TextAlign::Center, true, c.text_secondary);
+                if self.clicked(pill_r) {
+                    theme_cycled = true;
+                }
+
+                self.window_caption_buttons(
+                    Rect::new(top_r.x, top_r.y, top_r.w, lay.titlebar_height),
+                    is_maximized,
+                );
+
+                if !is_maximized {
+                    self.canvas.stroke_rounded_rect(viewport, 0.0, 1.0, c.border_strong.with_alpha(0.7));
+                }
+
+                ShellLayout {
+                    content,
+                    status_bar,
+                    theme_cycled,
+                }
+            }
+        }
+    }
+
+    /// Computes the current Fluent Entrance vertical offset (slides smoothly from `entrance_offset` -> `0`).
+    pub fn page_entrance_offset(&mut self) -> f32 {
+        let p = self.animate_speed(anim_id("page_entrance"), 1.0, self.theme.effects.motion_speed);
+        (1.0 - p) * self.theme.effects.entrance_offset
+    }
+
+    /// Slim bottom status bar.
     pub fn status_bar(&self, r: Rect, left_text: &str, right_text: &str, active_tone: Tone) {
         let c = self.theme.colors;
-        self.canvas.fill_rect(r, c.bg_sidebar);
+        self.canvas.fill_rect(r, c.bg_surface);
         self.hairline_h(r.x, r.right(), r.y + 0.5);
 
-        self.canvas.fill_circle(r.x + 14.0, r.y + r.h * 0.5, 3.5, self.tone_color(active_tone));
-        let (l_r, r_r) = Rect::new(r.x + 24.0, r.y, (r.w - 36.0).max(0.0), r.h).split_right(260.0, 8.0);
-        self.canvas.draw_text(left_text, l_r, TextStyle::Caption, TextAlign::Left, true, c.text_secondary);
-        self.canvas.draw_text(right_text, r_r, TextStyle::Mono, TextAlign::Right, true, c.text_muted);
+        self.canvas
+            .fill_circle(r.x + 14.0, r.y + r.h * 0.5, 3.5, self.tone_color(active_tone));
+        let (l_r, r_r) =
+            Rect::new(r.x + 24.0, r.y, (r.w - 36.0).max(0.0), r.h).split_right(300.0, 8.0);
+        self.canvas
+            .draw_text(left_text, l_r, TextStyle::Caption, TextAlign::Left, true, c.text_secondary);
+        self.canvas
+            .draw_text(right_text, r_r, TextStyle::Mono, TextAlign::Right, true, c.text_muted);
     }
 
-    /// Flat list item row for Master pane (28dp height, quiet highlight, right count).
-    pub fn list_row(&self, r: Rect, label: &str, meta: &str, selected: bool, dot: Option<Tone>) -> bool {
+    /// Flat / Fluent list item row with optional Reveal Highlight & smooth hover.
+    pub fn list_row(
+        &mut self,
+        r: Rect,
+        label: &str,
+        meta: &str,
+        selected: bool,
+        dot: Option<Tone>,
+    ) -> bool {
         let c = self.theme.colors;
         let hov = self.is_hovered(r);
+        let down = hov && self.input.mouse_down;
 
         if selected {
             self.canvas.fill_rounded_rect(r, self.theme.radius.sm, c.bg_active);
-            self.canvas.fill_rect(Rect::new(r.x, r.y + 6.0, 2.0, r.h - 12.0), c.accent);
+            self.canvas
+                .fill_rounded_rect(Rect::new(r.x, r.y + 7.0, 3.0, r.h - 14.0), 1.5, c.accent);
         } else if hov {
-            self.canvas.fill_rounded_rect(r, self.theme.radius.sm, c.bg_hover);
+            self.canvas
+                .fill_rounded_rect(r, self.theme.radius.sm, c.bg_hover.with_alpha(0.65));
         }
+        self.apply_reveal(r, self.theme.radius.sm, hov, down);
 
-        let mut x = r.x + 10.0;
+        let mut x = r.x + 12.0;
         if let Some(t) = dot {
-            self.canvas.fill_circle(x + 3.0, r.y + r.h * 0.5, 3.0, self.tone_color(t));
+            self.canvas
+                .fill_circle(x + 3.0, r.y + r.h * 0.5, 3.0, self.tone_color(t));
             x += 12.0;
         }
-        let meta_w = if meta.is_empty() { 0.0 } else { 42.0 };
+        let meta_w = if meta.is_empty() { 0.0 } else { 44.0 };
         let lbl_r = Rect::new(x, r.y, (r.right() - x - meta_w - 8.0).max(0.0), r.h);
         self.canvas.draw_text(
             label,
@@ -171,31 +646,42 @@ impl<'a> Ui<'a> {
         );
         if !meta.is_empty() {
             let m_r = Rect::new(r.right() - meta_w - 8.0, r.y, meta_w, r.h);
-            self.canvas.draw_text(meta, m_r, TextStyle::Mono, TextAlign::Right, true, c.text_muted);
+            self.canvas
+                .draw_text(meta, m_r, TextStyle::Mono, TextAlign::Right, true, c.text_muted);
         }
         self.clicked(r)
     }
 
-    /// Quiet uppercase section label inside a pane (11px muted tracking).
     pub fn pane_label(&self, r: Rect, text: &str) {
-        self.canvas.draw_text(text, r, TextStyle::Caption, TextAlign::Left, true, self.theme.colors.text_muted);
+        self.canvas.draw_text(
+            text,
+            r,
+            TextStyle::Caption,
+            TextAlign::Left,
+            true,
+            self.theme.colors.text_muted,
+        );
     }
 
-    /// Tactile physical keycap chip (like macOS Settings / Raycast / Linear).
+    /// Tactile physical keycap chip.
     pub fn keycap(&self, x: f32, y: f32, label: &str) -> f32 {
         let c = self.theme.colors;
         let w = (label.len() as f32 * 7.2 + 12.0).max(22.0);
         let h = 21.0;
         let r = Rect::new(x, y, w, h);
-        // Subtle 1px bottom bevel + clean flat top
-        self.canvas.fill_rounded_rect(Rect::new(r.x, r.y + 1.0, r.w, r.h), self.theme.radius.sm, c.border_strong);
+        self.canvas.fill_rounded_rect(
+            Rect::new(r.x, r.y + 1.0, r.w, r.h),
+            self.theme.radius.sm,
+            c.border_strong.with_alpha(0.7),
+        );
         self.canvas.fill_rounded_rect(r, self.theme.radius.sm, c.bg_subtle);
-        self.canvas.stroke_rounded_rect(r, self.theme.radius.sm, 1.0, c.border);
-        self.canvas.draw_text(label, r, TextStyle::Mono, TextAlign::Center, true, c.text_primary);
+        self.canvas
+            .stroke_rounded_rect(r, self.theme.radius.sm, 1.0, c.border);
+        self.canvas
+            .draw_text(label, r, TextStyle::Mono, TextAlign::Center, true, c.text_primary);
         w
     }
 
-    /// Renders a key chord like `["Cmd", "Shift", "4"]` as tactile keycaps and returns total width.
     pub fn key_chord(&self, x: f32, y: f32, keys: &[&str]) -> f32 {
         let mut cx = x;
         for (i, &k) in keys.iter().enumerate() {
@@ -207,32 +693,51 @@ impl<'a> Ui<'a> {
         cx - x
     }
 
-    /// Clean WinUI / macOS System Settings property row (hairline bottom, label left, value/control right).
-    pub fn prop_toggle_row(&self, r: Rect, title: &str, subtitle: &str, value: &mut bool) -> bool {
+    /// Authentic Win10 Fluent ToggleSwitch row (animated 40x20 pill + Reveal border on hover!).
+    pub fn prop_toggle_row(
+        &mut self,
+        r: Rect,
+        title: &str,
+        subtitle: &str,
+        value: &mut bool,
+    ) -> bool {
         let c = self.theme.colors;
-        if self.is_hovered(r) {
-            self.canvas.fill_rect(r, c.bg_hover.with_alpha(0.45));
+        let hov = self.is_hovered(r);
+        let down = hov && self.input.mouse_down;
+        if hov {
+            self.canvas.fill_rect(r, c.bg_hover.with_alpha(0.38));
         }
+        self.apply_reveal(r, 0.0, hov, down);
         self.hairline_h(r.x, r.right(), r.bottom() - 0.5);
 
         let inner = r.inset_xy(14.0, 6.0);
-        let (left, right) = inner.split_right(38.0, 12.0);
+        let (left, right) = inner.split_right(44.0, 12.0);
         if subtitle.is_empty() {
-            self.canvas.draw_text(title, left, TextStyle::Body, TextAlign::Left, true, c.text_primary);
+            self.canvas
+                .draw_text(title, left, TextStyle::Body, TextAlign::Left, true, c.text_primary);
         } else {
             let (t1, t2) = left.split_top(17.0, 1.0);
-            self.canvas.draw_text(title, t1, TextStyle::Body, TextAlign::Left, true, c.text_primary);
-            self.canvas.draw_text(subtitle, t2, TextStyle::Caption, TextAlign::Left, true, c.text_muted);
+            self.canvas
+                .draw_text(title, t1, TextStyle::Body, TextAlign::Left, true, c.text_primary);
+            self.canvas
+                .draw_text(subtitle, t2, TextStyle::Caption, TextAlign::Left, true, c.text_muted);
         }
 
-        // Restrained WinUI/macOS compact switch (34x18 — NOT giant bright orange!)
-        let sw = Rect::new(right.x, right.y + (right.h - 18.0) * 0.5, 34.0, 18.0);
-        let track = if *value { c.accent } else { c.bg_subtle };
-        let border = if *value { c.accent } else { c.border_strong };
-        self.canvas.fill_rounded_rect(sw, 9.0, track);
-        self.canvas.stroke_rounded_rect(sw, 9.0, 1.0, border);
-        let knob_x = if *value { sw.right() - 9.0 } else { sw.x + 9.0 };
-        self.canvas.fill_circle(knob_x, sw.y + 9.0, 6.0, if *value { c.accent_fg } else { c.text_secondary });
+        // Smooth animated Fluent ToggleSwitch (40x20 pill)
+        let t = self.animate_speed(anim_id(title), if *value { 1.0 } else { 0.0 }, 20.0);
+        let sw = Rect::new(right.x + 2.0, right.y + (right.h - 20.0) * 0.5, 40.0, 20.0);
+
+        let off_fill = Color::rgba(0, 0, 0, 0);
+        let track_fill = off_fill.lerp(c.accent, t);
+        let border_col = c.border_strong.lerp(c.accent, t);
+        if track_fill.a > 0.01 {
+            self.canvas.fill_rounded_rect(sw, 10.0, track_fill);
+        }
+        self.canvas.stroke_rounded_rect(sw, 10.0, 1.5, border_col);
+
+        let knob_x = (sw.x + 10.0) + t * (sw.w - 20.0);
+        let knob_col = c.text_secondary.lerp(c.accent_fg, t);
+        self.canvas.fill_circle(knob_x, sw.y + 10.0, 5.2, knob_col);
 
         if self.clicked(r) {
             *value = !*value;
@@ -246,53 +751,93 @@ impl<'a> Ui<'a> {
         let c = self.theme.colors;
         self.hairline_h(r.x, r.right(), r.bottom() - 0.5);
         let inner = r.inset_xy(14.0, 4.0);
-        let (l, rv) = inner.split_right(inner.w * 0.55, 8.0);
-        self.canvas.draw_text(key, l, TextStyle::Body, TextAlign::Left, true, c.text_secondary);
-        self.canvas.draw_text(value, rv, TextStyle::Mono, TextAlign::Right, true, c.text_primary);
+        let (l, rv) = inner.split_right(inner.w * 0.56, 8.0);
+        self.canvas
+            .draw_text(key, l, TextStyle::Body, TextAlign::Left, true, c.text_secondary);
+        self.canvas
+            .draw_text(value, rv, TextStyle::Mono, TextAlign::Right, true, c.text_primary);
     }
 
-    pub fn button(&self, r: Rect, label: &str, variant: ButtonVariant) -> bool {
+    /// Fluent / Adaptive Button with Proximity Reveal Border & Hover Spotlight.
+    pub fn button(&mut self, r: Rect, label: &str, variant: ButtonVariant) -> bool {
         let c = self.theme.colors;
         let hov = self.is_hovered(r);
         let down = hov && self.input.mouse_down;
 
         let (bg, border, fg) = match variant {
             ButtonVariant::Primary => (
-                if down { c.accent.with_alpha(0.85) } else if hov { c.accent_hover } else { c.accent },
+                if down {
+                    c.accent.darken(0.14)
+                } else if hov {
+                    c.accent_hover
+                } else {
+                    c.accent
+                },
                 c.accent,
                 c.accent_fg,
             ),
             ButtonVariant::Secondary => (
-                if down { c.bg_active } else if hov { c.bg_hover } else { c.bg_subtle },
+                if down {
+                    c.bg_active
+                } else if hov {
+                    c.bg_hover
+                } else {
+                    c.bg_subtle
+                },
                 if hov { c.border_strong } else { c.border },
                 c.text_primary,
             ),
             ButtonVariant::Ghost => (
-                if down { c.bg_active } else if hov { c.bg_hover } else { Color::rgba(0, 0, 0, 0) },
+                if down {
+                    c.bg_active
+                } else if hov {
+                    c.bg_hover
+                } else {
+                    Color::rgba(0, 0, 0, 0)
+                },
                 Color::rgba(0, 0, 0, 0),
                 if hov { c.text_primary } else { c.text_secondary },
             ),
             ButtonVariant::Danger => (
                 if hov { c.danger } else { c.bg_subtle },
-                c.danger.with_alpha(0.5),
+                c.danger.with_alpha(0.55),
                 if hov { Color::hex(0xFFFFFF) } else { c.danger },
             ),
         };
 
+        let draw_r = if down { r.inset(0.5) } else { r };
         if bg.a > 0.0 {
-            self.canvas.fill_rounded_rect(r, self.theme.radius.md, bg);
+            self.canvas.fill_rounded_rect(draw_r, self.theme.radius.sm, bg);
         }
         if border.a > 0.0 {
-            self.canvas.stroke_rounded_rect(r, self.theme.radius.md, 1.0, border);
+            self.canvas
+                .stroke_rounded_rect(draw_r, self.theme.radius.sm, 1.0, border);
         }
-        self.canvas.draw_text(label, r, TextStyle::BodyStrong, TextAlign::Center, true, fg);
+        self.apply_reveal(draw_r, self.theme.radius.sm, hov, down);
+        self.canvas
+            .draw_text(label, draw_r, TextStyle::BodyStrong, TextAlign::Center, true, fg);
         self.clicked(r)
     }
 
-    /// Tactile hardware deck pad tile (for akko-deck & macro pad apps!).
-    pub fn deck_pad(&self, r: Rect, index: &str, label: &str, hotkey: &str, active: bool) -> bool {
+    /// Tactile hardware deck pad tile — full Win10 Proximity Reveal Grid + Depth Shadow!
+    pub fn deck_pad(
+        &mut self,
+        r: Rect,
+        index: &str,
+        label: &str,
+        hotkey: &str,
+        active: bool,
+    ) -> bool {
         let c = self.theme.colors;
         let hov = self.is_hovered(r);
+        let down = hov && self.input.mouse_down;
+        let draw_r = if down { r.inset(1.0) } else { r };
+
+        if self.theme.effects.depth_shadows && (active || hov) {
+            self.canvas
+                .draw_soft_shadow(draw_r, self.theme.radius.md, self.theme.is_dark);
+        }
+
         let bg = if active {
             c.bg_active
         } else if hov {
@@ -302,21 +847,35 @@ impl<'a> Ui<'a> {
         };
         let border = if active {
             c.accent
-        } else if hov {
-            c.border_strong
         } else {
             c.border
         };
 
-        self.canvas.fill_rounded_rect(r, self.theme.radius.md, bg);
-        self.canvas.stroke_rounded_rect(r, self.theme.radius.md, if active { 1.5 } else { 1.0 }, border);
+        self.canvas.fill_rounded_rect(draw_r, self.theme.radius.md, bg);
+        self.canvas.stroke_rounded_rect(
+            draw_r,
+            self.theme.radius.md,
+            if active { 1.5 } else { 1.0 },
+            border,
+        );
+        // Proximity Reveal illuminates borders of neighboring deck pads simultaneously!
+        self.apply_reveal(draw_r, self.theme.radius.md, hov, down);
 
-        let inner = r.inset_xy(10.0, 8.0);
+        let inner = draw_r.inset_xy(12.0, 10.0);
         let (top, rest) = inner.split_top(16.0, 4.0);
         let (mid, bot) = rest.split_bottom(18.0, 4.0);
-        self.canvas.draw_text(index, top, TextStyle::Mono, TextAlign::Left, true, if active { c.accent } else { c.text_muted });
-        self.canvas.draw_text(label, mid, TextStyle::BodyStrong, TextAlign::Left, true, c.text_primary);
-        self.canvas.draw_text(hotkey, bot, TextStyle::Mono, TextAlign::Left, true, c.text_secondary);
+        self.canvas.draw_text(
+            index,
+            top,
+            TextStyle::Mono,
+            TextAlign::Left,
+            true,
+            if active { c.accent } else { c.text_muted },
+        );
+        self.canvas
+            .draw_text(label, mid, TextStyle::BodyStrong, TextAlign::Left, true, c.text_primary);
+        self.canvas
+            .draw_text(hotkey, bot, TextStyle::Mono, TextAlign::Left, true, c.text_secondary);
         self.clicked(r)
     }
 }

@@ -3,18 +3,23 @@ use crate::theme::Color;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F,
+    D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Factory, ID2D1HwndRenderTarget, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_HWND_RENDER_TARGET_PROPERTIES,
-    D2D1_PRESENT_OPTIONS_NONE, D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT,
-    D2D1_ROUNDED_RECT,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, ID2D1HwndRenderTarget,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+    D2D1_BITMAP_PROPERTIES, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2,
+    D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_PRESENT_OPTIONS_NONE, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
+    DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
@@ -22,6 +27,8 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextStyle {
+    /// Win10 Fluent Segoe UI Light 26px page hero title.
+    Hero,
     Display,
     Title,
     Heading,
@@ -38,7 +45,25 @@ pub enum TextAlign {
     Right,
 }
 
+/// Crisp 1px pixel-snapped Win10 Fluent vector icons (no missing font glyphs on Win7/10/11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconKind {
+    Hamburger,
+    Keymaps,
+    Deck,
+    Themes,
+    Settings,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
+    ChevronRight,
+    Sparkle,
+    Shield,
+}
+
 struct FontSet {
+    hero: IDWriteTextFormat,
     display: IDWriteTextFormat,
     title: IDWriteTextFormat,
     heading: IDWriteTextFormat,
@@ -48,11 +73,12 @@ struct FontSet {
     mono: IDWriteTextFormat,
 }
 
-/// Hardware-accelerated Direct2D + DirectWrite renderer (native on Windows 7, 10, and 11).
+/// Hardware-accelerated Direct2D + DirectWrite renderer with Acrylic grain & Reveal Highlight.
 pub struct Canvas {
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
     target: Option<ID2D1HwndRenderTarget>,
+    noise_bitmap: Option<ID2D1Bitmap>,
     fonts: FontSet,
     dpi: f32,
 }
@@ -83,6 +109,45 @@ fn make_format(
     }
 }
 
+/// Builds a 128x128 deterministic monochrome micro-noise bitmap for genuine Win10 Acrylic / Washi grain.
+fn create_noise_bitmap(rt: &ID2D1HwndRenderTarget) -> Option<ID2D1Bitmap> {
+    const DIM: u32 = 128;
+    let mut pixels = vec![0u8; (DIM * DIM * 4) as usize];
+    let mut state: u32 = 0xA341_316C;
+    for chunk in pixels.chunks_exact_mut(4) {
+        // Xorshift32
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let v = (state & 0xFF) as u8;
+        // High-frequency luminance noise (premultiplied BGRA, full alpha — caller controls opacity)
+        chunk[0] = v;
+        chunk[1] = v;
+        chunk[2] = v;
+        chunk[3] = 255;
+    }
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT {
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+        },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    unsafe {
+        rt.CreateBitmap(
+            D2D_SIZE_U {
+                width: DIM,
+                height: DIM,
+            },
+            Some(pixels.as_ptr() as *const _),
+            DIM * 4,
+            &props,
+        )
+        .ok()
+    }
+}
+
 impl Canvas {
     pub fn new(dpi: f32) -> windows::core::Result<Self> {
         unsafe {
@@ -93,9 +158,10 @@ impl Canvas {
             let mono_face = w!("Consolas");
 
             let fonts = FontSet {
-                display: make_format(&dwrite, ui_face, 24.0, DWRITE_FONT_WEIGHT_BOLD, false)?,
+                hero: make_format(&dwrite, ui_face, 26.0, DWRITE_FONT_WEIGHT_LIGHT, false)?,
+                display: make_format(&dwrite, ui_face, 22.0, DWRITE_FONT_WEIGHT_SEMI_LIGHT, false)?,
                 title: make_format(&dwrite, ui_face, 17.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
-                heading: make_format(&dwrite, ui_face, 13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
+                heading: make_format(&dwrite, ui_face, 14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 body: make_format(&dwrite, ui_face, 13.0, DWRITE_FONT_WEIGHT_NORMAL, true)?,
                 body_strong: make_format(&dwrite, ui_face, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, false)?,
                 caption: make_format(&dwrite, ui_face, 11.5, DWRITE_FONT_WEIGHT_NORMAL, false)?,
@@ -106,6 +172,7 @@ impl Canvas {
                 d2d,
                 dwrite,
                 target: None,
+                noise_bitmap: None,
                 fonts,
                 dpi: dpi.max(96.0),
             })
@@ -146,6 +213,7 @@ impl Canvas {
             };
             let rt = self.d2d.CreateHwndRenderTarget(&rt_props, &hwnd_props)?;
             rt.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            self.noise_bitmap = create_noise_bitmap(&rt);
             self.target = Some(rt);
         }
         Ok(())
@@ -176,12 +244,32 @@ impl Canvas {
             let res = unsafe { rt.EndDraw(None, None) };
             if res.is_err() {
                 self.target = None;
+                self.noise_bitmap = None;
+            }
+        }
+    }
+
+    pub fn push_clip(&self, r: Rect) {
+        if let Some(rt) = &self.target {
+            unsafe {
+                rt.PushAxisAlignedClip(&to_d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            }
+        }
+    }
+
+    pub fn pop_clip(&self) {
+        if let Some(rt) = &self.target {
+            unsafe {
+                rt.PopAxisAlignedClip();
             }
         }
     }
 
     pub fn fill_rect(&self, r: Rect, color: Color) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
         unsafe {
             if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
                 let dr = to_d2d_rect(r);
@@ -192,6 +280,9 @@ impl Canvas {
 
     pub fn fill_rounded_rect(&self, r: Rect, radius: f32, color: Color) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
         let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
         unsafe {
             if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
@@ -207,8 +298,16 @@ impl Canvas {
 
     pub fn stroke_rounded_rect(&self, r: Rect, radius: f32, width: f32, color: Color) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
         let half = width * 0.5;
-        let inset_r = Rect::new(r.x + half, r.y + half, (r.w - width).max(0.0), (r.h - width).max(0.0));
+        let inset_r = Rect::new(
+            r.x + half,
+            r.y + half,
+            (r.w - width).max(0.0),
+            (r.h - width).max(0.0),
+        );
         let rad = radius.min(inset_r.w * 0.5).min(inset_r.h * 0.5).max(0.0);
         unsafe {
             if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
@@ -222,8 +321,228 @@ impl Canvas {
         }
     }
 
+    /// Vertical linear gradient fill (for subtle Fluent luminosity / surface sheen).
+    pub fn fill_linear_gradient_v(&self, r: Rect, top_color: Color, bottom_color: Color) {
+        let Some(rt) = &self.target else { return };
+        if r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        unsafe {
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: top_color.to_d2d(),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: bottom_color.to_d2d(),
+                },
+            ];
+            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+                return;
+            };
+            let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: r.x, y: r.y },
+                endPoint: D2D_POINT_2F { x: r.x, y: r.bottom() },
+            };
+            if let Ok(brush) = rt.CreateLinearGradientBrush(&props, None, &coll) {
+                let dr = to_d2d_rect(r);
+                rt.FillRectangle(&dr, &brush);
+            }
+        }
+    }
+
+    /// Tiles the 128x128 monochrome noise bitmap across `r` for authentic Win10 Acrylic / Washi grain.
+    pub fn fill_noise_overlay(&self, r: Rect, opacity: f32) {
+        if opacity <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        let (Some(rt), Some(bmp)) = (&self.target, &self.noise_bitmap) else {
+            return;
+        };
+        const TILE: f32 = 128.0;
+        self.push_clip(r);
+        let mut y = r.y;
+        while y < r.bottom() {
+            let mut x = r.x;
+            while x < r.right() {
+                let dst = D2D_RECT_F {
+                    left: x,
+                    top: y,
+                    right: x + TILE,
+                    bottom: y + TILE,
+                };
+                unsafe {
+                    rt.DrawBitmap(
+                        bmp,
+                        Some(&dst),
+                        opacity.clamp(0.0, 0.25),
+                        D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                        None,
+                    );
+                }
+                x += TILE;
+            }
+            y += TILE;
+        }
+        self.pop_clip();
+    }
+
+    /// Authentic Win10 Fluent Reveal Hover Spotlight — radial cursor-tracked light fill inside `r`.
+    pub fn fill_reveal_spotlight(
+        &self,
+        r: Rect,
+        radius: f32,
+        mouse_x: f32,
+        mouse_y: f32,
+        glow_radius: f32,
+        light_color: Color,
+    ) {
+        if glow_radius <= 1.0 || light_color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        // Quick proximity reject
+        if mouse_x < r.x - glow_radius
+            || mouse_x > r.right() + glow_radius
+            || mouse_y < r.y - glow_radius
+            || mouse_y > r.bottom() + glow_radius
+        {
+            return;
+        }
+        let Some(rt) = &self.target else { return };
+        unsafe {
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: light_color.to_d2d(),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.55,
+                    color: light_color.with_alpha(light_color.a * 0.35).to_d2d(),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: light_color.with_alpha(0.0).to_d2d(),
+                },
+            ];
+            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+                return;
+            };
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: D2D_POINT_2F {
+                    x: mouse_x,
+                    y: mouse_y,
+                },
+                gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                radiusX: glow_radius,
+                radiusY: glow_radius,
+            };
+            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &coll) {
+                let rad = radius.min(r.w * 0.5).min(r.h * 0.5).max(0.0);
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: to_d2d_rect(r),
+                    radiusX: rad,
+                    radiusY: rad,
+                };
+                rt.FillRoundedRectangle(&rr, &brush);
+            }
+        }
+    }
+
+    /// Authentic Win10 Fluent Proximity Reveal Border — illuminates a control's 1px border radially
+    /// as the cursor approaches or crosses neighboring tiles/buttons/rows!
+    pub fn stroke_reveal_border(
+        &self,
+        r: Rect,
+        radius: f32,
+        width: f32,
+        mouse_x: f32,
+        mouse_y: f32,
+        glow_radius: f32,
+        light_color: Color,
+    ) {
+        if glow_radius <= 1.0 || light_color.a <= 0.001 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        if mouse_x < r.x - glow_radius
+            || mouse_x > r.right() + glow_radius
+            || mouse_y < r.y - glow_radius
+            || mouse_y > r.bottom() + glow_radius
+        {
+            return;
+        }
+        let Some(rt) = &self.target else { return };
+        let half = width * 0.5;
+        let inset_r = Rect::new(
+            r.x + half,
+            r.y + half,
+            (r.w - width).max(0.0),
+            (r.h - width).max(0.0),
+        );
+        let rad = radius.min(inset_r.w * 0.5).min(inset_r.h * 0.5).max(0.0);
+
+        unsafe {
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: light_color.to_d2d(),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 0.45,
+                    color: light_color.with_alpha(light_color.a * 0.45).to_d2d(),
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: light_color.with_alpha(0.0).to_d2d(),
+                },
+            ];
+            let Ok(coll) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else {
+                return;
+            };
+            let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                center: D2D_POINT_2F {
+                    x: mouse_x,
+                    y: mouse_y,
+                },
+                gradientOriginOffset: D2D_POINT_2F { x: 0.0, y: 0.0 },
+                radiusX: glow_radius,
+                radiusY: glow_radius,
+            };
+            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &coll) {
+                let rr = D2D1_ROUNDED_RECT {
+                    rect: to_d2d_rect(inset_r),
+                    radiusX: rad,
+                    radiusY: rad,
+                };
+                rt.DrawRoundedRectangle(&rr, &brush, width, None);
+            }
+        }
+    }
+
+    /// Subtle multi-pass Fluent Depth Shadow beneath elevated cards/surfaces.
+    pub fn draw_soft_shadow(&self, r: Rect, radius: f32, dark_mode: bool) {
+        let base_a = if dark_mode { 0.24 } else { 0.09 };
+        let passes = [
+            (0.0, 2.0, 1.0, base_a),
+            (-1.0, 4.0, 2.0, base_a * 0.55),
+            (-2.0, 7.0, 4.0, base_a * 0.25),
+        ];
+        for (dx, dy, spread, a) in passes {
+            let sr = Rect::new(
+                r.x + dx,
+                r.y + dy,
+                r.w + spread,
+                r.h + spread * 0.5,
+            );
+            self.fill_rounded_rect(sr, radius + 1.0, Color::rgba(0, 0, 0, (a * 255.0) as u8));
+        }
+    }
+
     pub fn draw_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, width: f32, color: Color) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 {
+            return;
+        }
         unsafe {
             if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
                 rt.DrawLine(
@@ -239,6 +558,9 @@ impl Canvas {
 
     pub fn fill_circle(&self, cx: f32, cy: f32, radius: f32, color: Color) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 {
+            return;
+        }
         unsafe {
             if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
                 let e = D2D1_ELLIPSE {
@@ -247,6 +569,106 @@ impl Canvas {
                     radiusY: radius,
                 };
                 rt.FillEllipse(&e, &brush);
+            }
+        }
+    }
+
+    pub fn stroke_circle(&self, cx: f32, cy: f32, radius: f32, width: f32, color: Color) {
+        let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 {
+            return;
+        }
+        unsafe {
+            if let Ok(brush) = rt.CreateSolidColorBrush(&color.to_d2d(), None) {
+                let e = D2D1_ELLIPSE {
+                    point: D2D_POINT_2F { x: cx, y: cy },
+                    radiusX: radius,
+                    radiusY: radius,
+                };
+                rt.DrawEllipse(&e, &brush, width, None);
+            }
+        }
+    }
+
+    /// Draws razor-sharp 1px Segoe MDL2-style geometric vector icons centered in `r`.
+    pub fn draw_icon(&self, kind: IconKind, r: Rect, color: Color) {
+        let cx = (r.x + r.w * 0.5).floor() + 0.5;
+        let cy = (r.y + r.h * 0.5).floor() + 0.5;
+        match kind {
+            IconKind::Hamburger => {
+                for dy in [-4.0, 0.0, 4.0] {
+                    self.draw_line(cx - 7.0, cy + dy, cx + 7.0, cy + dy, 1.0, color);
+                }
+            }
+            IconKind::Keymaps => {
+                // Minimal keyboard outline + key rows
+                let kr = Rect::new(cx - 7.5, cy - 5.0, 15.0, 10.0);
+                self.stroke_rounded_rect(kr, 1.5, 1.0, color);
+                for dx in [-4.0, 0.0, 4.0] {
+                    self.draw_line(cx + dx - 1.0, cy - 2.0, cx + dx + 1.0, cy - 2.0, 1.2, color);
+                }
+                self.draw_line(cx - 4.0, cy + 2.0, cx + 4.0, cy + 2.0, 1.2, color);
+            }
+            IconKind::Deck => {
+                // 2x2 tactile hardware pad grid
+                let s = 5.5;
+                let g = 2.5;
+                for row in 0..2 {
+                    for col in 0..2 {
+                        let rx = cx - s - g * 0.5 + col as f32 * (s + g);
+                        let ry = cy - s - g * 0.5 + row as f32 * (s + g);
+                        self.stroke_rounded_rect(Rect::new(rx, ry, s, s), 1.0, 1.0, color);
+                    }
+                }
+            }
+            IconKind::Themes => {
+                // Swatch / brush palette icon
+                self.stroke_circle(cx, cy, 6.5, 1.1, color);
+                self.fill_circle(cx - 2.5, cy - 2.0, 1.1, color);
+                self.fill_circle(cx + 2.5, cy - 2.0, 1.1, color);
+                self.fill_circle(cx - 2.0, cy + 2.5, 1.1, color);
+                self.fill_circle(cx + 2.5, cy + 2.0, 1.5, color);
+            }
+            IconKind::Settings => {
+                // Clean gear ring
+                self.stroke_circle(cx, cy, 3.0, 1.1, color);
+                self.stroke_circle(cx, cy, 6.2, 1.0, color.with_alpha(color.a * 0.85));
+                for (dx, dy) in [(0.0, -7.5), (0.0, 7.5), (-7.5, 0.0), (7.5, 0.0)] {
+                    self.draw_line(cx + dx * 0.72, cy + dy * 0.72, cx + dx, cy + dy, 1.3, color);
+                }
+            }
+            IconKind::Minimize => {
+                self.draw_line(cx - 5.0, cy + 0.5, cx + 5.0, cy + 0.5, 1.0, color);
+            }
+            IconKind::Maximize => {
+                self.stroke_rounded_rect(Rect::new(cx - 5.0, cy - 5.0, 10.0, 10.0), 0.0, 1.0, color);
+            }
+            IconKind::Restore => {
+                self.stroke_rounded_rect(Rect::new(cx - 5.0, cy - 3.0, 8.0, 8.0), 0.0, 1.0, color);
+                self.draw_line(cx - 3.0, cy - 5.0, cx + 5.0, cy - 5.0, 1.0, color);
+                self.draw_line(cx + 5.0, cy - 5.0, cx + 5.0, cy + 3.0, 1.0, color);
+            }
+            IconKind::Close => {
+                self.draw_line(cx - 4.5, cy - 4.5, cx + 4.5, cy + 4.5, 1.1, color);
+                self.draw_line(cx + 4.5, cy - 4.5, cx - 4.5, cy + 4.5, 1.1, color);
+            }
+            IconKind::ChevronRight => {
+                self.draw_line(cx - 2.0, cy - 4.0, cx + 2.5, cy, 1.2, color);
+                self.draw_line(cx + 2.5, cy, cx - 2.0, cy + 4.0, 1.2, color);
+            }
+            IconKind::Sparkle => {
+                self.draw_line(cx, cy - 6.0, cx, cy + 6.0, 1.1, color);
+                self.draw_line(cx - 6.0, cy, cx + 6.0, cy, 1.1, color);
+                self.draw_line(cx - 3.5, cy - 3.5, cx + 3.5, cy + 3.5, 1.0, color);
+                self.draw_line(cx + 3.5, cy - 3.5, cx - 3.5, cy + 3.5, 1.0, color);
+            }
+            IconKind::Shield => {
+                self.draw_line(cx, cy - 6.5, cx + 5.5, cy - 4.0, 1.1, color);
+                self.draw_line(cx + 5.5, cy - 4.0, cx + 5.0, cy + 1.5, 1.1, color);
+                self.draw_line(cx + 5.0, cy + 1.5, cx, cy + 6.5, 1.1, color);
+                self.draw_line(cx, cy + 6.5, cx - 5.0, cy + 1.5, 1.1, color);
+                self.draw_line(cx - 5.0, cy + 1.5, cx - 5.5, cy - 4.0, 1.1, color);
+                self.draw_line(cx - 5.5, cy - 4.0, cx, cy - 6.5, 1.1, color);
             }
         }
     }
@@ -261,8 +683,12 @@ impl Canvas {
         color: Color,
     ) {
         let Some(rt) = &self.target else { return };
+        if color.a <= 0.001 || r.w <= 0.5 || r.h <= 0.5 {
+            return;
+        }
         let _ = &self.dwrite;
         let fmt = match style {
+            TextStyle::Hero => &self.fonts.hero,
             TextStyle::Display => &self.fonts.display,
             TextStyle::Title => &self.fonts.title,
             TextStyle::Heading => &self.fonts.heading,
