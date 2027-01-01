@@ -32,3 +32,27 @@ A zero-slop, native **Rust + Direct2D / DirectWrite** desktop UX/UI framework te
 ```
 
 Shortcuts inside `kuro-demo`: **`Ctrl+1..4`** switch pages · **`Ctrl+T`** cycle themes live.
+
+---
+
+## Packages & Releases
+
+- **Rust crate (Git dependency):**
+  ```toml
+  [dependencies]
+  kuro-ui = { git = "https://github.com/sh1neiNouzen86/kuro-ui.git", tag = "v0.2.0", version = "0.2.0" }
+  ```
+- **GitHub Releases (`v*.*.*` tag):**
+  - Windows x64: `kuro-demo.exe`, `kuro_ui_ffi.dll`, `kuro-ui-sdk-<ver>-windows-x86_64.zip` (Authenticode SHA-256 + RFC 3161 timestamped)
+  - Linux x86_64: `kuro-demo-<ver>-linux-x86_64`, `.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst`, `.apk`, `kuro-ui-<ver>.crate`, `kuro-ffi-<ver>.crate` (GPG detached `.asc` signatures)
+  - Checksums: unified `SHA256SUMS` + `SHA256SUMS.asc`
+- **GitHub Packages (GHCR OCI artifact):**
+  ```sh
+  oras pull ghcr.io/sh1neiNouzen86/kuro-ui-sdk:0.2.0
+  ```
+- **Verify downloads:**
+  ```sh
+  sha256sum -c SHA256SUMS
+  gpg --verify SHA256SUMS.asc SHA256SUMS
+  ```
+- **Required secrets for signed tag releases:** `SIGNING_CERT_BASE64`, `SIGNING_CERT_PASSWORD`, `LINUX_GPG_PRIVATE_KEY` (optional `LINUX_GPG_KEY_ID`, `LINUX_GPG_PASSPHRASE`). Release workflow refuses to publish unsigned tag artifacts.
