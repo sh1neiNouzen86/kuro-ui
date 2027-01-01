@@ -49,15 +49,11 @@ cp "$REPO_ROOT/LICENSE" "$STAGE/LICENSE"
 tar -C "$DIST_DIR" -czf "$DIST_DIR/${PKG_NAME}.tar.gz" --transform "s|^${PKG_NAME}-stage|${PKG_NAME}|" "${PKG_NAME}-stage"
 rm -rf "$STAGE"
 
-# 2. Cargo .crate packages (kuro-ui & kuro-ffi)
+# 2. Cargo .crate package (kuro-ui; kuro-ffi depends on unpublished kuro-ui so skip until crates.io publish)
 (
   cd "$REPO_ROOT"
   cargo package -p kuro-ui --no-verify --allow-dirty
   cp "target/package/kuro-ui-${VERSION}.crate" "$DIST_DIR/"
-  cargo package -p kuro-ffi --no-verify --allow-dirty || true
-  if [[ -f "target/package/kuro-ffi-${VERSION}.crate" ]]; then
-    cp "target/package/kuro-ffi-${VERSION}.crate" "$DIST_DIR/"
-  fi
 )
 
 # 3. Distro installers via nfpm (.deb, .rpm, .pkg.tar.zst, .apk)

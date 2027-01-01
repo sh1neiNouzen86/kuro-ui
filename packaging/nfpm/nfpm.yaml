@@ -43,7 +43,6 @@ overrides:
       - fontconfig
       - freetype
   archlinux:
-    packager: "sh1neiNouzen86 <sh1neiNouzen86@users.noreply.github.com>"
     depends:
       - glibc
       - libxkbcommon
