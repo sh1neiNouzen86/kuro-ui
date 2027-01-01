@@ -1,0 +1,51 @@
+name: "kuro-ui-sdk"
+arch: "${NFPM_ARCH}"
+platform: "linux"
+version: "${VERSION}"
+section: "libdevel"
+priority: "optional"
+maintainer: "sh1neiNouzen86 <sh1neiNouzen86@users.noreply.github.com>"
+description: |
+  Adaptive native desktop UI framework demo binary and C99 FFI SDK (libkuro_ui_ffi.so + kuro_ui.h).
+homepage: "https://github.com/sh1neiNouzen86/kuro-ui"
+license: "MIT"
+
+contents:
+  - src: "${BIN_PATH}"
+    dst: /usr/bin/kuro-demo
+    file_info:
+      mode: 0755
+  - src: "${LIB_PATH}"
+    dst: /usr/lib/libkuro_ui_ffi.so
+    file_info:
+      mode: 0755
+  - src: "${REPO_ROOT}/crates/kuro-ffi/include/kuro_ui.h"
+    dst: /usr/include/kuro_ui.h
+    file_info:
+      mode: 0644
+  - src: "${REPO_ROOT}/LICENSE"
+    dst: /usr/share/licenses/kuro-ui/LICENSE
+    file_info:
+      mode: 0644
+
+overrides:
+  deb:
+    depends:
+      - libc6
+      - libxkbcommon0
+      - libwayland-client0
+      - libfontconfig1
+      - libfreetype6
+  rpm:
+    depends:
+      - libxkbcommon
+      - wayland-libs-client
+      - fontconfig
+      - freetype
+  archlinux:
+    depends:
+      - glibc
+      - libxkbcommon
+      - wayland
+      - fontconfig
+      - freetype2

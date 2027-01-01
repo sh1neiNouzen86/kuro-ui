@@ -1,0 +1,181 @@
+name: Build, Sign & Publish kuro-ui Packages
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build & test workspace (SDK + demo)
+        shell: pwsh
+        run: .\scripts\build.ps1
+
+      - name: Authenticode sign & verify (tag release)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          SIGNING_CERT_BASE64: ${{ secrets.SIGNING_CERT_BASE64 }}
+          KURO_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if (-not $env:SIGNING_CERT_BASE64) {
+            throw 'SIGNING_CERT_BASE64 is missing; refusing unsigned Windows release'
+          }
+          $env:KURO_CERT_PFX = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($env:KURO_CERT_PFX, [Convert]::FromBase64String($env:SIGNING_CERT_BASE64))
+          try {
+            .\scripts\sign.ps1 -Targets @('dist\kuro-demo.exe', 'dist\kuro_ui_ffi.dll')
+            .\scripts\verify-signatures.ps1 -Dir dist
+          } finally {
+            Remove-Item $env:KURO_CERT_PFX -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Zip Windows SDK & demo
+        shell: pwsh
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $v = ($meta.packages | Where-Object { $_.name -eq 'kuro-ui' } | Select-Object -First 1).version
+          Compress-Archive -Path dist\* -DestinationPath "dist\kuro-ui-sdk-$v-windows-x86_64.zip" -Force
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kuro-ui-windows-x64
+          path: dist/
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux deps & nfpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxkbcommon-dev libwayland-dev libfontconfig1-dev \
+            libfreetype-dev gnupg curl ca-certificates
+          NFPM_VER="2.41.3"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_amd64.deb" -o /tmp/nfpm.deb
+          sudo dpkg -i /tmp/nfpm.deb
+          rm -f /tmp/nfpm.deb
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run tests & build release workspace
+        run: |
+          cargo test --workspace --locked
+          cargo build --workspace --release --locked
+
+      - name: Package Linux SDK, installers & .crate files (unsigned)
+        if: github.ref_type != 'tag'
+        run: ./scripts/package-linux.sh --arch x86_64 --require-all
+
+      - name: Import GPG signing key
+        if: github.ref_type == 'tag'
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$LINUX_GPG_PRIVATE_KEY" ]; then
+            echo "LINUX_GPG_PRIVATE_KEY is missing; refusing unsigned Linux release" >&2
+            exit 1
+          fi
+          printf '%s' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+
+      - name: Package & GPG-sign Linux SDK, installers & .crate files
+        if: github.ref_type == 'tag'
+        env:
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: ./scripts/package-linux.sh --arch x86_64 --require-all --sign-gpg
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kuro-ui-linux-x86_64
+          path: dist/
+
+  publish-packages-and-release:
+    if: github.ref_type == 'tag'
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Compute unified SHA256SUMS & GPG-sign
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_KEY_ID: ${{ secrets.LINUX_GPG_KEY_ID }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$LINUX_GPG_PRIVATE_KEY" ]; then
+            echo "LINUX_GPG_PRIVATE_KEY is missing; refusing release without signed SHA256SUMS" >&2
+            exit 1
+          fi
+          mkdir -p release
+          cp artifacts/kuro-ui-windows-x64/*.zip release/
+          cp artifacts/kuro-ui-windows-x64/*.exe release/
+          cp artifacts/kuro-ui-windows-x64/*.dll release/
+          cp artifacts/kuro-ui-linux-x86_64/* release/
+          rm -f release/SHA256SUMS-linux-*
+          (
+            cd release
+            sha256sum $(ls -1 | grep -vE '\.(asc|minisig)$' | sort) > SHA256SUMS
+          )
+          printf '%s' "$LINUX_GPG_PRIVATE_KEY" | gpg --batch --import
+          GPG_ARGS=(--batch --yes --armor --detach-sign)
+          [ -n "${LINUX_GPG_KEY_ID:-}" ] && GPG_ARGS+=(--local-user "$LINUX_GPG_KEY_ID")
+          [ -n "${LINUX_GPG_PASSPHRASE:-}" ] && GPG_ARGS+=(--pinentry-mode loopback --passphrase "$LINUX_GPG_PASSPHRASE")
+          gpg "${GPG_ARGS[@]}" release/SHA256SUMS
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            && gh release upload "$GITHUB_REF_NAME" release/* --clobber \
+            || gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "kuro-ui $GITHUB_REF_NAME"
+
+      - name: Publish signed SDK package to GitHub Packages (GHCR OCI)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ORAS_VER="1.2.3"
+          curl -fsSL "https://github.com/oras-project/oras/releases/download/v${ORAS_VER}/oras_${ORAS_VER}_linux_amd64.tar.gz" -o /tmp/oras.tar.gz
+          tar -xzf /tmp/oras.tar.gz -C /usr/local/bin oras
+          rm -f /tmp/oras.tar.gz
+          echo "$GH_TOKEN" | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          VERSION="${GITHUB_REF_NAME#v}"
+          IMAGE="ghcr.io/sh1neiNouzen86/kuro-ui-sdk"
+          (
+            cd release
+            oras push "${IMAGE}:${VERSION}" --artifact-type application/vnd.kuro-ui.sdk.v1 \
+              $(ls -1 | sort)
+            oras tag "${IMAGE}:${VERSION}" latest
+          )
