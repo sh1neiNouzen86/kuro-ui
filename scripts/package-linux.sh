@@ -58,7 +58,15 @@ rm -rf "$STAGE"
 
 # 3. Distro installers via nfpm (.deb, .rpm, .pkg.tar.zst, .apk)
 if command -v nfpm >/dev/null 2>&1; then
-  export VERSION NFPM_ARCH BIN_PATH LIB_PATH REPO_ROOT
+  NFPM_CFG="$DIST_DIR/.nfpm-resolved.yaml"
+  VERSION="$VERSION" NFPM_ARCH="$NFPM_ARCH" BIN_PATH="$BIN_PATH" LIB_PATH="$LIB_PATH" REPO_ROOT="$REPO_ROOT" \
+    python3 -c '
+import os, pathlib, sys
+src = pathlib.Path(sys.argv[1]).read_text()
+for k in ("VERSION", "NFPM_ARCH", "BIN_PATH", "LIB_PATH", "REPO_ROOT"):
+    src = src.replace("${" + k + "}", os.environ[k])
+pathlib.Path(sys.argv[2]).write_text(src)
+' "$REPO_ROOT/packaging/nfpm/nfpm.yaml" "$NFPM_CFG"
   for fmt in deb rpm archlinux apk; do
     case "$fmt" in
       deb)       ext="deb" ;;
@@ -67,11 +75,12 @@ if command -v nfpm >/dev/null 2>&1; then
       apk)       ext="apk" ;;
     esac
     nfpm package \
-      --config "$REPO_ROOT/packaging/nfpm/nfpm.yaml" \
+      --config "$NFPM_CFG" \
       --packager "$fmt" \
       --target "$DIST_DIR/${PKG_NAME}.${ext}"
     echo "[PACKAGED] ${PKG_NAME}.${ext}"
   done
+  rm -f "$NFPM_CFG"
 else
   msg="nfpm not found — skipped .deb, .rpm, .pkg.tar.zst, .apk"
   if [[ "$REQUIRE_ALL" -eq 1 ]]; then
