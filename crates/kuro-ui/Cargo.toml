@@ -5,11 +5,13 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Adaptive, modern, zero-bloat native Win32/Direct2D desktop UI framework (Windows 7, 10, 11)"
+description = "Adaptive, modern, zero-bloat native desktop UI framework (Linux Wayland/Omarchy + Windows Direct2D)"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+
+[target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.58", features = [
     "Foundation_Numerics",
     "Win32_Foundation",
@@ -24,3 +26,9 @@ windows = { version = "0.58", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = "0.30"
+softbuffer = "0.4"
+tiny-skia = "0.11"
+cosmic-text = "0.12"

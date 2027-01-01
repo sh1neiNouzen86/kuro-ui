@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 #[repr(C)]
@@ -102,6 +103,7 @@ impl Color {
         (a << 24) | (b << 16) | (g << 8) | r
     }
 
+    #[cfg(target_os = "windows")]
     pub fn to_d2d(self) -> D2D1_COLOR_F {
         D2D1_COLOR_F {
             r: self.r,
@@ -786,6 +788,7 @@ impl Theme {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn detect_os_dark_mode() -> bool {
     use windows::core::w;
     use windows::Win32::System::Registry::{
@@ -814,7 +817,21 @@ pub fn detect_os_dark_mode() -> bool {
     }
 }
 
-/// Reads the live Windows 10/11 user Accent Color from HKCU\Software\Microsoft\Windows\DWM\AccentColor.
+#[cfg(not(target_os = "windows"))]
+pub fn detect_os_dark_mode() -> bool {
+    if let Some(bg) = read_omarchy_color("background") {
+        return bg.luminance() < 0.45;
+    }
+    if let Ok(gtk) = std::env::var("GTK_THEME") {
+        if gtk.to_ascii_lowercase().contains("light") {
+            return false;
+        }
+    }
+    true
+}
+
+/// Reads the live OS Accent Color (Win32 DWM AccentColor on Windows, Omarchy colors.toml on Linux).
+#[cfg(target_os = "windows")]
 pub fn detect_os_accent_color() -> Option<Color> {
     use windows::core::w;
     use windows::Win32::System::Registry::{
@@ -847,6 +864,34 @@ pub fn detect_os_accent_color() -> Option<Color> {
         let b = ((abgr >> 16) & 0xFF) as u8;
         Some(Color::rgb(r, g, b))
     }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_os_accent_color() -> Option<Color> {
+    read_omarchy_color("accent").or_else(|| read_omarchy_color("color4"))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn read_omarchy_color(key: &str) -> Option<Color> {
+    let home = std::env::var_os("HOME")?;
+    let candidates = [
+        std::path::PathBuf::from(&home).join(".config/omarchy/current/theme/colors.toml"),
+        std::path::PathBuf::from(&home).join(".config/omarchy/themed/colors.toml"),
+    ];
+    for path in candidates {
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = toml::from_str::<toml::Value>(&text) else {
+            continue;
+        };
+        if let Some(hex) = val.get(key).and_then(|v| v.as_str()) {
+            if let Some(c) = Color::from_hex_str(hex) {
+                return Some(c);
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

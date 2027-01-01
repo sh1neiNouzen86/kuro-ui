@@ -12,6 +12,8 @@ pub struct InputState {
     pub mouse_just_pressed: bool,
     pub mouse_just_released: bool,
     pub wheel_delta: f32,
+    pub shift_down: bool,
+    pub ctrl_down: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +79,22 @@ pub struct Ui<'a> {
     pub needs_anim_frame: &'a mut bool,
     pub titlebar_interactive: &'a mut Vec<Rect>,
     pub window_cmd: &'a mut WindowCommand,
+}
+
+/// Whether this platform needs kuro-ui to draw its own client-side window caption buttons
+/// (Minimize / Maximize / Close) and integrated borderless titlebar strip.
+/// - Windows: always true (custom borderless Win32 chrome).
+/// - Linux/macOS: false by default so compositor/WM window bars (Hyprland/hyprbars, Sway,
+///   GNOME, KDE, macOS) never get duplicated; opt in via `KURO_UI_CSD=1`.
+pub fn uses_client_window_controls() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        true
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("KURO_UI_CSD").ok().as_deref() == Some("1")
+    }
 }
 
 impl<'a> Ui<'a> {
@@ -227,7 +245,11 @@ impl<'a> Ui<'a> {
     }
 
     /// Native Windows 10 seamless caption buttons (Minimize, Maximize/Restore, Close).
+    /// No-op on platforms where the OS/compositor provides window controls unless `KURO_UI_CSD=1`.
     pub fn window_caption_buttons(&mut self, titlebar: Rect, is_maximized: bool) {
+        if !uses_client_window_controls() {
+            return;
+        }
         let c = self.theme.colors;
         let btn_w = 46.0;
         let btn_h = titlebar.h;
@@ -323,46 +345,94 @@ impl<'a> Ui<'a> {
                 self.fill_content_canvas(right_rect);
                 self.hairline_v(nav_rect.right() - 0.5, nav_rect.y, nav_rect.bottom());
 
-                // 2. Integrated 32px Win10 Titlebar across full width
-                let titlebar = Rect::new(viewport.x, viewport.y, viewport.w, lay.titlebar_height);
-                // Brand title inside top-left of Acrylic pane (fade gracefully when collapsed)
+                let client_chrome = uses_client_window_controls();
                 let title_color = if is_focused {
                     c.text_primary
                 } else {
                     c.text_muted
                 };
-                if expand_alpha > 0.15 {
-                    self.canvas.draw_text(
-                        brand,
-                        Rect::new(nav_rect.x + 16.0, titlebar.y, (nav_w - 24.0).max(0.0), titlebar.h),
-                        TextStyle::Caption,
-                        TextAlign::Left,
-                        true,
-                        title_color.with_alpha(expand_alpha),
-                    );
-                } else {
-                    // Minimal accent square badge when collapsed
-                    let b = Rect::new(nav_rect.x + 17.0, titlebar.y + 9.0, 14.0, 14.0);
-                    self.canvas.fill_rounded_rect(b, 2.0, c.accent);
-                }
-                self.window_caption_buttons(titlebar, is_maximized);
 
-                // 3. Hamburger Toggle Button (48x40dp right under titlebar — iconic Win10 NavigationView!)
-                let ham_r = Rect::new(nav_rect.x + 4.0, titlebar.bottom() + 4.0, 40.0, 38.0);
-                let ham_hov = self.is_hovered(ham_r);
-                let ham_down = ham_hov && self.input.mouse_down;
-                if ham_hov {
-                    self.canvas
-                        .fill_rounded_rect(ham_r, self.theme.radius.sm, c.bg_hover.with_alpha(0.55));
-                }
-                self.apply_reveal(ham_r, self.theme.radius.sm, ham_hov, ham_down);
-                self.canvas.draw_icon(IconKind::Hamburger, ham_r, c.text_primary);
-                if self.clicked(ham_r) {
-                    *nav_expanded = !*nav_expanded;
-                }
+                let list_top = if client_chrome {
+                    // Windows borderless: integrated 32px titlebar + caption buttons + hamburger below
+                    let titlebar = Rect::new(viewport.x, viewport.y, viewport.w, lay.titlebar_height);
+                    if expand_alpha > 0.15 {
+                        self.canvas.draw_text(
+                            brand,
+                            Rect::new(
+                                nav_rect.x + 16.0,
+                                titlebar.y,
+                                (nav_w - 24.0).max(0.0),
+                                titlebar.h,
+                            ),
+                            TextStyle::Caption,
+                            TextAlign::Left,
+                            true,
+                            title_color.with_alpha(expand_alpha),
+                        );
+                    } else {
+                        let b = Rect::new(nav_rect.x + 17.0, titlebar.y + 9.0, 14.0, 14.0);
+                        self.canvas.fill_rounded_rect(b, 2.0, c.accent);
+                    }
+                    self.window_caption_buttons(titlebar, is_maximized);
+
+                    let ham_r = Rect::new(nav_rect.x + 4.0, titlebar.bottom() + 4.0, 40.0, 38.0);
+                    let ham_hov = self.is_hovered(ham_r);
+                    let ham_down = ham_hov && self.input.mouse_down;
+                    if ham_hov {
+                        self.canvas.fill_rounded_rect(
+                            ham_r,
+                            self.theme.radius.sm,
+                            c.bg_hover.with_alpha(0.55),
+                        );
+                    }
+                    self.apply_reveal(ham_r, self.theme.radius.sm, ham_hov, ham_down);
+                    self.canvas.draw_icon(IconKind::Hamburger, ham_r, c.text_primary);
+                    if self.clicked(ham_r) {
+                        *nav_expanded = !*nav_expanded;
+                    }
+                    ham_r.bottom() + 8.0
+                } else {
+                    // Linux / compositor-managed chrome: no duplicate window buttons, no wasted
+                    // empty top strip — clean compact sidebar header with hamburger + brand inline!
+                    let ham_r = Rect::new(nav_rect.x + 4.0, nav_rect.y + 8.0, 40.0, 36.0);
+                    let ham_hov = self.is_hovered(ham_r);
+                    let ham_down = ham_hov && self.input.mouse_down;
+                    if ham_hov {
+                        self.canvas.fill_rounded_rect(
+                            ham_r,
+                            self.theme.radius.sm,
+                            c.bg_hover.with_alpha(0.55),
+                        );
+                    }
+                    self.apply_reveal(ham_r, self.theme.radius.sm, ham_hov, ham_down);
+                    self.canvas.draw_icon(IconKind::Hamburger, ham_r, c.text_primary);
+                    if self.clicked(ham_r) {
+                        *nav_expanded = !*nav_expanded;
+                    }
+                    if expand_alpha > 0.12 {
+                        self.canvas.draw_text(
+                            brand,
+                            Rect::new(
+                                ham_r.right() + 4.0,
+                                ham_r.y,
+                                (nav_rect.right() - ham_r.right() - 12.0).max(0.0),
+                                ham_r.h,
+                            ),
+                            TextStyle::Heading,
+                            TextAlign::Left,
+                            true,
+                            title_color.with_alpha(expand_alpha),
+                        );
+                    }
+                    self.hairline_h(
+                        nav_rect.x + 10.0,
+                        nav_rect.right() - 10.0,
+                        ham_r.bottom() + 6.0,
+                    );
+                    ham_r.bottom() + 14.0
+                };
 
                 // 4. Nav Destinations + Gliding 3px Fluent Vertical Accent Indicator
-                let list_top = ham_r.bottom() + 8.0;
                 let item_h = lay.row_height;
                 let item_gap = 2.0;
 
@@ -473,13 +543,18 @@ impl<'a> Ui<'a> {
                     theme_cycled = true;
                 }
 
-                // Split right canvas into [titlebar strip | main workspace | slim status bar]
-                let (right_title, right_body) = right_rect.split_top(lay.titlebar_height, 0.0);
-                self.hairline_h(right_title.x, right_title.right(), right_title.bottom() - 0.5);
+                // Split right canvas into [optional titlebar strip | main workspace | slim status bar]
+                let right_body = if client_chrome {
+                    let (right_title, body) = right_rect.split_top(lay.titlebar_height, 0.0);
+                    self.hairline_h(right_title.x, right_title.right(), right_title.bottom() - 0.5);
+                    body
+                } else {
+                    right_rect
+                };
                 let (content, status_bar) = right_body.split_bottom(lay.status_bar_height, 0.0);
 
-                // Outer 1px subtle window frame border (essential on dark borderless Win10 windows!)
-                if !is_maximized {
+                // Outer 1px subtle window frame border (only on borderless client-chrome platforms!)
+                if client_chrome && !is_maximized {
                     let frame_border = if is_focused {
                         c.accent.with_alpha(0.45)
                     } else {
@@ -543,8 +618,9 @@ impl<'a> Ui<'a> {
                     tx += tw + 2.0;
                 }
 
-                // Right theme pill (left of the 3 caption buttons)
-                let cap_total = 46.0 * 3.0;
+                // Right theme pill (flush right when compositor owns window controls; left of caption buttons on Windows)
+                let client_chrome = uses_client_window_controls();
+                let cap_total = if client_chrome { 46.0 * 3.0 } else { 0.0 };
                 let pill_w = (theme_label.len() as f32 * 6.6 + 24.0).max(108.0);
                 let pill_r = Rect::new(
                     top_r.right() - cap_total - pill_w - 10.0,
@@ -565,12 +641,14 @@ impl<'a> Ui<'a> {
                     theme_cycled = true;
                 }
 
-                self.window_caption_buttons(
-                    Rect::new(top_r.x, top_r.y, top_r.w, lay.titlebar_height),
-                    is_maximized,
-                );
+                if client_chrome {
+                    self.window_caption_buttons(
+                        Rect::new(top_r.x, top_r.y, top_r.w, lay.titlebar_height),
+                        is_maximized,
+                    );
+                }
 
-                if !is_maximized {
+                if client_chrome && !is_maximized {
                     self.canvas.stroke_rounded_rect(viewport, 0.0, 1.0, c.border_strong.with_alpha(0.7));
                 }
 
@@ -751,9 +829,9 @@ impl<'a> Ui<'a> {
         let c = self.theme.colors;
         self.hairline_h(r.x, r.right(), r.bottom() - 0.5);
         let inner = r.inset_xy(14.0, 4.0);
-        let (l, rv) = inner.split_right(inner.w * 0.56, 8.0);
+        let (l, rv) = inner.split_right(inner.w * 0.52, 8.0);
         self.canvas
-            .draw_text(key, l, TextStyle::Body, TextAlign::Left, true, c.text_secondary);
+            .draw_text(key, l, TextStyle::BodySingleLine, TextAlign::Left, true, c.text_secondary);
         self.canvas
             .draw_text(value, rv, TextStyle::Mono, TextAlign::Right, true, c.text_primary);
     }
@@ -931,16 +1009,28 @@ impl<'a> Ui<'a> {
             } else {
                 query.clone()
             };
-            self.canvas
-                .draw_text(&shown, text_r, TextStyle::Body, TextAlign::Left, true, c.text_primary);
+            self.canvas.draw_text(
+                &shown,
+                text_r,
+                TextStyle::BodySingleLine,
+                TextAlign::Left,
+                true,
+                c.text_primary,
+            );
         } else {
             let ph = if focused {
                 format!("| {}", placeholder)
             } else {
                 placeholder.to_string()
             };
-            self.canvas
-                .draw_text(&ph, text_r, TextStyle::Body, TextAlign::Left, true, c.text_muted);
+            self.canvas.draw_text(
+                &ph,
+                text_r,
+                TextStyle::BodySingleLine,
+                TextAlign::Left,
+                true,
+                c.text_muted,
+            );
         }
 
         let mut cleared = false;
