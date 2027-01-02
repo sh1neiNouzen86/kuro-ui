@@ -584,6 +584,103 @@ impl Canvas {
         self.fill_rounded_rect(r, 3.0, Color::rgba(128, 128, 128, 32));
     }
 
+    pub fn line_height(&self, style: TextStyle) -> f32 {
+        match style {
+            TextStyle::Hero => 32.0,
+            TextStyle::Display => 26.0,
+            TextStyle::Title => 22.0,
+            TextStyle::Heading => 19.0,
+            TextStyle::Body | TextStyle::BodySingleLine | TextStyle::BodyStrong => 18.0,
+            TextStyle::Caption => 15.0,
+            TextStyle::Mono => 15.5,
+        }
+    }
+
+    fn format_for(&self, style: TextStyle) -> &IDWriteTextFormat {
+        match style {
+            TextStyle::Hero => &self.fonts.hero,
+            TextStyle::Display => &self.fonts.display,
+            TextStyle::Title => &self.fonts.title,
+            TextStyle::Heading => &self.fonts.heading,
+            TextStyle::Body => &self.fonts.body,
+            TextStyle::BodySingleLine => &self.fonts.body_single,
+            TextStyle::BodyStrong => &self.fonts.body_strong,
+            TextStyle::Caption => &self.fonts.caption,
+            TextStyle::Mono => &self.fonts.mono,
+        }
+    }
+
+    /// Measures single-line text dimensions `(width, height)` in DIPs using DirectWrite.
+    pub fn measure_text(&self, text: &str, style: TextStyle) -> (f32, f32) {
+        let lh = self.line_height(style);
+        if text.is_empty() {
+            return (0.0, lh);
+        }
+        let fmt = self.format_for(style);
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe {
+            if let Ok(layout) = self.dwrite.CreateTextLayout(&wide, fmt, 100_000.0, 100_000.0) {
+                let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+                let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+                if layout.GetMetrics(&mut m).is_ok() {
+                    return (m.widthIncludingTrailingWhitespace, m.height.max(lh));
+                }
+            }
+        }
+        (text.chars().count() as f32 * 7.2, lh)
+    }
+
+    /// Wraps `text` (preserving explicit newlines and empty lines) to `max_width` DIPs
+    /// using DirectWrite line layout metrics.
+    pub fn layout_wrapped_lines(&self, text: &str, style: TextStyle, max_width: f32) -> Vec<String> {
+        if text.is_empty() {
+            return vec![String::new()];
+        }
+        let fmt = self.format_for(style);
+        let max_w = max_width.max(16.0);
+        let mut out = Vec::new();
+        for para in text.split('\n') {
+            if para.is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            let wide: Vec<u16> = para.encode_utf16().collect();
+            let mut pushed = false;
+            unsafe {
+                if let Ok(layout) = self.dwrite.CreateTextLayout(&wide, fmt, max_w, 100_000.0) {
+                    let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                    let mut count = 0u32;
+                    let _ = layout.GetLineMetrics(None, &mut count);
+                    if count > 0 {
+                        let mut lines = vec![
+                            windows::Win32::Graphics::DirectWrite::DWRITE_LINE_METRICS::default();
+                            count as usize
+                        ];
+                        if layout.GetLineMetrics(Some(&mut lines), &mut count).is_ok() {
+                            let mut pos = 0usize;
+                            for lm in lines.into_iter().take(count as usize) {
+                                let len = lm.length as usize;
+                                let end = (pos + len).min(wide.len());
+                                let slice = &wide[pos..end];
+                                let s = String::from_utf16_lossy(slice);
+                                out.push(s.trim_end_matches(['\r', '\n']).to_string());
+                                pos = end;
+                                pushed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !pushed {
+                out.push(para.to_string());
+            }
+        }
+        if out.is_empty() {
+            out.push(String::new());
+        }
+        out
+    }
+
     pub fn draw_text(
         &self,
         text: &str,
@@ -599,18 +696,7 @@ impl Canvas {
         let (Some(rt), Some(brush)) = (&self.target, self.solid(color)) else {
             return;
         };
-        let _ = &self.dwrite;
-        let fmt = match style {
-            TextStyle::Hero => &self.fonts.hero,
-            TextStyle::Display => &self.fonts.display,
-            TextStyle::Title => &self.fonts.title,
-            TextStyle::Heading => &self.fonts.heading,
-            TextStyle::Body => &self.fonts.body,
-            TextStyle::BodySingleLine => &self.fonts.body_single,
-            TextStyle::BodyStrong => &self.fonts.body_strong,
-            TextStyle::Caption => &self.fonts.caption,
-            TextStyle::Mono => &self.fonts.mono,
-        };
+        let fmt = self.format_for(style);
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             let _ = fmt.SetTextAlignment(match align {

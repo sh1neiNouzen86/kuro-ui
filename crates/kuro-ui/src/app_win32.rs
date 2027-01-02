@@ -1,7 +1,7 @@
-use crate::app::{FrameInfo, KuroApp};
+use crate::app::{FrameInfo, KeyMods, KuroApp, Waker};
 use crate::canvas::Canvas;
 use crate::layout::{Breakpoint, Rect};
-use crate::theme::{detect_os_accent_color, detect_os_dark_mode, BackdropEffect, Color, Theme, ThemePreset};
+use crate::theme::{detect_os_accent_color, detect_os_dark_mode, BackdropEffect, Color, Theme};
 use crate::widgets::{InputState, Ui, WindowCommand};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -33,8 +33,29 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_KURO_WAKE: u32 = 0x8001; // WM_APP + 1
 const TIMER_ANIM_ID: usize = 1;
 const TIMER_POLL_ID: usize = 2;
+
+#[derive(Clone)]
+pub(crate) struct PlatformWaker {
+    hwnd: isize,
+}
+
+impl PlatformWaker {
+    pub(crate) fn wake(&self) {
+        if self.hwnd != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(self.hwnd as *mut c_void),
+                    WM_KURO_WAKE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct DwmBackdropState {
@@ -619,14 +640,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_KEYDOWN => {
             let vk = (wparam.0 & 0xFFFF) as u32;
+            let shift = (GetKeyState(0x10) as u16 & 0x8000) != 0;
             let ctrl = (GetKeyState(0x11) as u16 & 0x8000) != 0;
+            let alt = (GetKeyState(0x12) as u16 & 0x8000) != 0;
             RT.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
                     if let Some(rt) = b.as_mut() {
-                        rt.app.on_key_down(vk, ctrl);
+                        rt.app.on_key_event(vk, KeyMods { ctrl, shift, alt });
                     }
                 }
             });
+            let _ = InvalidateRect(hwnd, None, false);
+            LRESULT(0)
+        }
+        WM_KURO_WAKE => {
             let _ = InvalidateRect(hwnd, None, false);
             LRESULT(0)
         }
@@ -768,7 +795,9 @@ fn run_win32(app: impl KuroApp) -> windows::core::Result<()> {
         RT.with(|cell| {
             if let Ok(mut b) = cell.try_borrow_mut() {
                 if let Some(rt) = b.as_mut() {
-                    rt.app.on_init(hwnd.0 as isize);
+                    let h = hwnd.0 as isize;
+                    rt.app.on_waker(Waker::new(PlatformWaker { hwnd: h }));
+                    rt.app.on_init(h);
                 }
             }
         });

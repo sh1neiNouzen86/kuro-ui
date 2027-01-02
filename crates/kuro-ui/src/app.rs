@@ -10,6 +10,32 @@ mod imp;
 #[path = "app_linux.rs"]
 mod imp;
 
+/// Modifier flags reported with keyboard events.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyMods {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+/// Thread-safe event-loop waker allowing background threads (RPC, timers, IO)
+/// to trigger an immediate UI redraw with 0% idle CPU polling.
+#[derive(Clone)]
+pub struct Waker {
+    inner: imp::PlatformWaker,
+}
+
+impl Waker {
+    pub(crate) fn new(inner: imp::PlatformWaker) -> Self {
+        Self { inner }
+    }
+
+    /// Wakes the UI event loop from any thread to paint a fresh frame.
+    pub fn wake(&self) {
+        self.inner.wake();
+    }
+}
+
 /// Live per-frame metadata passed to every `KuroApp::render` call.
 #[derive(Debug, Clone, Copy)]
 pub struct FrameInfo {
@@ -46,6 +72,7 @@ pub trait KuroApp: 'static {
     fn custom_theme(&self) -> Option<Theme> {
         None
     }
+    fn on_waker(&mut self, _waker: Waker) {}
     fn on_init(&mut self, _hwnd: isize) {}
     /// Return `false` to cancel destruction (e.g., hide to system tray instead).
     fn on_close_request(&mut self, _hwnd: isize) -> bool {
@@ -61,6 +88,9 @@ pub trait KuroApp: 'static {
         _lparam: isize,
     ) -> Option<isize> {
         None
+    }
+    fn on_key_event(&mut self, vk: u32, mods: KeyMods) {
+        self.on_key_down(vk, mods.ctrl);
     }
     fn on_key_down(&mut self, _vk: u32, _ctrl: bool) {}
     fn on_char(&mut self, _ch: char) {}

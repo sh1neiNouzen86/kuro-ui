@@ -586,6 +586,108 @@ impl Canvas {
         }
     }
 
+    pub fn line_height(&self, style: TextStyle) -> f32 {
+        style_spec(style).1
+    }
+
+    /// Measures single-line text dimensions `(width, height)` in DIPs using real glyph shaping.
+    pub fn measure_text(&self, text: &str, style: TextStyle) -> (f32, f32) {
+        let (font_size, line_h, weight, mono, _) = style_spec(style);
+        if text.is_empty() {
+            return (0.0, line_h);
+        }
+        let mut st = self.state.borrow_mut();
+        let scale = st.scale;
+        let metrics = Metrics::new(font_size * scale, line_h * scale);
+        let sans_ref = st.sans_family.clone();
+        let mono_ref = st.mono_family.clone();
+        let family = if mono {
+            mono_ref
+                .as_deref()
+                .map(Family::Name)
+                .unwrap_or(Family::Monospace)
+        } else {
+            sans_ref
+                .as_deref()
+                .map(Family::Name)
+                .unwrap_or(Family::SansSerif)
+        };
+        let attrs = Attrs::new().family(family).weight(weight);
+        let mut buffer = Buffer::new(&mut st.font_system, metrics);
+        buffer.set_wrap(&mut st.font_system, Wrap::None);
+        buffer.set_size(&mut st.font_system, None, None);
+        buffer.set_text(&mut st.font_system, text, attrs, Shaping::Advanced);
+        buffer.shape_until_scroll(&mut st.font_system, false);
+        let w = buffer
+            .layout_runs()
+            .next()
+            .map(|run| run.line_w / scale)
+            .unwrap_or(0.0);
+        (w, line_h)
+    }
+
+    /// Wraps `text` (preserving explicit newlines and empty lines) to `max_width` DIPs
+    /// using real `cosmic-text` glyph shaping.
+    pub fn layout_wrapped_lines(&self, text: &str, style: TextStyle, max_width: f32) -> Vec<String> {
+        let (font_size, line_h, weight, mono, _) = style_spec(style);
+        if text.is_empty() {
+            return vec![String::new()];
+        }
+        let mut st = self.state.borrow_mut();
+        let scale = st.scale;
+        let metrics = Metrics::new(font_size * scale, line_h * scale);
+        let max_w = (max_width.max(16.0)) * scale;
+        let sans_ref = st.sans_family.clone();
+        let mono_ref = st.mono_family.clone();
+        let family = if mono {
+            mono_ref
+                .as_deref()
+                .map(Family::Name)
+                .unwrap_or(Family::Monospace)
+        } else {
+            sans_ref
+                .as_deref()
+                .map(Family::Name)
+                .unwrap_or(Family::SansSerif)
+        };
+        let attrs = Attrs::new().family(family).weight(weight);
+
+        let mut out = Vec::new();
+        for para in text.split('\n') {
+            if para.is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            let mut buffer = Buffer::new(&mut st.font_system, metrics);
+            buffer.set_wrap(&mut st.font_system, Wrap::WordOrGlyph);
+            buffer.set_size(&mut st.font_system, Some(max_w), None);
+            buffer.set_text(&mut st.font_system, para, attrs, Shaping::Advanced);
+            buffer.shape_until_scroll(&mut st.font_system, false);
+            let mut emitted = false;
+            for run in buffer.layout_runs() {
+                emitted = true;
+                if run.glyphs.is_empty() {
+                    out.push(String::new());
+                    continue;
+                }
+                let start = run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
+                let end = run.glyphs.iter().map(|g| g.end).max().unwrap_or(start);
+                if start <= end && end <= run.text.len() && run.text.is_char_boundary(start) && run.text.is_char_boundary(end) {
+                    out.push(run.text[start..end].to_string());
+                } else {
+                    out.push(run.text.to_string());
+                }
+            }
+            if !emitted {
+                out.push(String::new());
+            }
+        }
+        if out.is_empty() {
+            out.push(String::new());
+        }
+        out
+    }
+
     pub fn draw_text(
         &self,
         text: &str,
@@ -616,17 +718,7 @@ impl Canvas {
         }
         let mut st = self.state.borrow_mut();
         let scale = st.scale;
-        let (font_size, line_h, weight, mono, wrap) = match style {
-            TextStyle::Hero => (26.0, 32.0, Weight::LIGHT, false, false),
-            TextStyle::Display => (21.0, 26.0, Weight::NORMAL, false, false),
-            TextStyle::Title => (17.0, 22.0, Weight::BOLD, false, false),
-            TextStyle::Heading => (14.0, 19.0, Weight::BOLD, false, false),
-            TextStyle::Body => (13.0, 18.0, Weight::NORMAL, false, true),
-            TextStyle::BodySingleLine => (13.0, 18.0, Weight::NORMAL, false, false),
-            TextStyle::BodyStrong => (13.0, 18.0, Weight::BOLD, false, false),
-            TextStyle::Caption => (11.5, 15.0, Weight::NORMAL, false, false),
-            TextStyle::Mono => (11.5, 15.5, Weight::NORMAL, true, false),
-        };
+        let (font_size, line_h, weight, mono, wrap) = style_spec(style);
 
         let metrics = Metrics::new(font_size * scale, line_h * scale);
         let max_w = (r.w * scale).max(4.0);
@@ -940,4 +1032,18 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     pb.cubic_to(x, y + rad - k, x + rad - k, y, x + rad, y);
     pb.close();
     pb.finish()
+}
+
+fn style_spec(style: TextStyle) -> (f32, f32, Weight, bool, bool) {
+    match style {
+        TextStyle::Hero => (26.0, 32.0, Weight::LIGHT, false, false),
+        TextStyle::Display => (21.0, 26.0, Weight::NORMAL, false, false),
+        TextStyle::Title => (17.0, 22.0, Weight::BOLD, false, false),
+        TextStyle::Heading => (14.0, 19.0, Weight::BOLD, false, false),
+        TextStyle::Body => (13.0, 18.0, Weight::NORMAL, false, true),
+        TextStyle::BodySingleLine => (13.0, 18.0, Weight::NORMAL, false, false),
+        TextStyle::BodyStrong => (13.0, 18.0, Weight::BOLD, false, false),
+        TextStyle::Caption => (11.5, 15.0, Weight::NORMAL, false, false),
+        TextStyle::Mono => (11.5, 15.5, Weight::NORMAL, true, false),
+    }
 }

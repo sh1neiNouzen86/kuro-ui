@@ -1,4 +1,4 @@
-use crate::app::{FrameInfo, KuroApp};
+use crate::app::{FrameInfo, KeyMods, KuroApp, Waker};
 use crate::canvas::Canvas;
 use crate::layout::{Breakpoint, Rect};
 use crate::theme::{detect_os_accent_color, detect_os_dark_mode, ChromeStyle, Color, Theme};
@@ -11,10 +11,21 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, Ime, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Window, WindowAttributes, WindowId};
+
+#[derive(Clone)]
+pub(crate) struct PlatformWaker {
+    proxy: EventLoopProxy<()>,
+}
+
+impl PlatformWaker {
+    pub(crate) fn wake(&self) {
+        let _ = self.proxy.send_event(());
+    }
+}
 
 struct LinuxRuntime<A: KuroApp> {
     app: A,
@@ -168,24 +179,40 @@ fn map_key_to_vk(ev: &KeyEvent) -> Option<u32> {
         Key::Named(NamedKey::Delete) => Some(0x2E),
         Key::Named(NamedKey::Space) => Some(0x20),
         Key::Named(NamedKey::Tab) => Some(0x09),
-        Key::Named(NamedKey::ArrowUp) => Some(0x26),
-        Key::Named(NamedKey::ArrowDown) => Some(0x28),
+        Key::Named(NamedKey::PageUp) => Some(0x21),
+        Key::Named(NamedKey::PageDown) => Some(0x22),
+        Key::Named(NamedKey::End) => Some(0x23),
+        Key::Named(NamedKey::Home) => Some(0x24),
         Key::Named(NamedKey::ArrowLeft) => Some(0x25),
+        Key::Named(NamedKey::ArrowUp) => Some(0x26),
         Key::Named(NamedKey::ArrowRight) => Some(0x27),
+        Key::Named(NamedKey::ArrowDown) => Some(0x28),
+        Key::Named(NamedKey::Insert) => Some(0x2D),
         Key::Character(s) => {
             let ch = s.chars().next()?;
-            let up = ch.to_ascii_uppercase();
-            if up.is_ascii_alphanumeric() {
-                Some(up as u32)
-            } else {
-                None
+            match ch {
+                '\\' | '|' => Some(0xDC),
+                '/' | '?' => Some(0xBF),
+                '[' | '{' => Some(0xDB),
+                ']' | '}' => Some(0xDD),
+                _ => {
+                    let up = ch.to_ascii_uppercase();
+                    if up.is_ascii_alphanumeric() {
+                        Some(up as u32)
+                    } else {
+                        None
+                    }
+                }
             }
         }
         _ => None,
     }
 }
 
-impl<A: KuroApp> ApplicationHandler for LinuxRuntime<A> {
+impl<A: KuroApp> ApplicationHandler<()> for LinuxRuntime<A> {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, _event: ()) {
+        self.request_redraw();
+    }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -298,10 +325,13 @@ impl<A: KuroApp> ApplicationHandler for LinuxRuntime<A> {
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let ctrl = self.modifiers.control_key() || self.modifiers.super_key();
+                let shift = self.modifiers.shift_key();
+                let alt = self.modifiers.alt_key();
+                let mods = KeyMods { ctrl, shift, alt };
                 if let Some(vk) = map_key_to_vk(&event) {
-                    self.app.on_key_down(vk, ctrl);
+                    self.app.on_key_event(vk, mods);
                 }
-                if !ctrl {
+                if !ctrl && !alt {
                     let mut emitted = false;
                     if let Some(txt) = &event.text {
                         for ch in txt.chars() {
@@ -366,8 +396,14 @@ impl<A: KuroApp> ApplicationHandler for LinuxRuntime<A> {
     }
 }
 
-pub fn run(app: impl KuroApp) -> Result<(), String> {
-    let event_loop = EventLoop::new().map_err(|e| format!("winit event loop error: {e}"))?;
+pub fn run(mut app: impl KuroApp) -> Result<(), String> {
+    let event_loop = EventLoop::<()>::with_user_event()
+        .build()
+        .map_err(|e| format!("winit event loop error: {e}"))?;
+    let waker = Waker::new(PlatformWaker {
+        proxy: event_loop.create_proxy(),
+    });
+    app.on_waker(waker);
     let mut rt = LinuxRuntime::new(app);
     event_loop
         .run_app(&mut rt)

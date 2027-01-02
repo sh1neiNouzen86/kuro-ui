@@ -1074,7 +1074,57 @@ impl<'a> Ui<'a> {
         self.clicked(r)
     }
 
-    /// Updates a smooth scroll offset from mouse wheel inside `viewport` and draws a slim scrollbar thumb.
+    /// Interactive vertical scrollbar thumb supporting hover, track-click, and drag.
+    pub fn scrollbar(
+        &mut self,
+        id: u64,
+        track: Rect,
+        scroll: &mut f32,
+        viewport_h: f32,
+        content_h: f32,
+    ) -> bool {
+        let max_scroll = (content_h - viewport_h).max(0.0);
+        if max_scroll <= 1.0 || track.h <= 16.0 {
+            if *self.active_slider_id == Some(id) && !self.input.mouse_down {
+                *self.active_slider_id = None;
+            }
+            return false;
+        }
+        let thumb_h = ((viewport_h / content_h) * track.h).clamp(24.0, track.h);
+        let travel = (track.h - thumb_h).max(1.0);
+        let mut changed = false;
+
+        let hit = Rect::new(track.x - 4.0, track.y, track.w + 8.0, track.h);
+        if self.input.mouse_just_pressed && self.is_hovered(hit) {
+            *self.active_slider_id = Some(id);
+        }
+        if !self.input.mouse_down && *self.active_slider_id == Some(id) {
+            *self.active_slider_id = None;
+        }
+        let dragging = *self.active_slider_id == Some(id);
+        if dragging {
+            let rel = ((self.input.mouse_y - track.y - thumb_h * 0.5) / travel).clamp(0.0, 1.0);
+            *scroll = rel * max_scroll;
+            changed = true;
+        }
+
+        let frac = (*scroll / max_scroll).clamp(0.0, 1.0);
+        let thumb_y = track.y + frac * travel;
+        let hov = self.is_hovered(hit) || dragging;
+        let w = if hov { track.w.max(5.0) } else { 3.5 };
+        let thumb_r = Rect::new(track.right() - w, thumb_y, w, thumb_h);
+        let col = if dragging {
+            self.theme.colors.accent
+        } else if hov {
+            self.theme.colors.text_secondary.with_alpha(0.75)
+        } else {
+            self.theme.colors.text_muted.with_alpha(0.45)
+        };
+        self.canvas.fill_rounded_rect(thumb_r, w * 0.5, col);
+        changed
+    }
+
+    /// Updates a smooth scroll offset from mouse wheel inside `viewport` and draws an interactive scrollbar thumb.
     pub fn apply_scroll(&mut self, id: u64, viewport: Rect, target_scroll: &mut f32, content_h: f32) -> f32 {
         let max_scroll = (content_h - viewport.h).max(0.0);
         if self.is_hovered(viewport) && self.input.wheel_delta.abs() > 0.001 {
@@ -1082,21 +1132,371 @@ impl<'a> Ui<'a> {
         } else {
             *target_scroll = (*target_scroll).clamp(0.0, max_scroll);
         }
-        let smooth = self.animate_speed(id, *target_scroll, 22.0);
-
-        // Draw subtle slim scrollbar thumb when scrollable
-        if max_scroll > 1.0 && viewport.h > 24.0 {
-            let track_h = viewport.h - 8.0;
-            let thumb_h = ((viewport.h / content_h) * track_h).clamp(24.0, track_h);
-            let frac = (smooth / max_scroll).clamp(0.0, 1.0);
-            let thumb_y = viewport.y + 4.0 + frac * (track_h - thumb_h);
-            let thumb_r = Rect::new(viewport.right() - 6.0, thumb_y, 3.0, thumb_h);
-            self.canvas.fill_rounded_rect(
-                thumb_r,
-                1.5,
-                self.theme.colors.text_muted.with_alpha(0.45),
-            );
+        let track = Rect::new(viewport.right() - 7.0, viewport.y + 4.0, 5.0, (viewport.h - 8.0).max(0.0));
+        if self.scrollbar(id ^ 0x5343_524F_4C4C, track, target_scroll, viewport.h, content_h) {
+            self.anims.insert(id, *target_scroll);
+            return *target_scroll;
         }
-        smooth
+        self.animate_speed(id, *target_scroll, 22.0)
+    }
+
+    /// Multiline cursor-aware text area with real text wrapping, select-all highlight, and OS clipboard.
+    pub fn text_area(
+        &mut self,
+        r: Rect,
+        state: &mut TextAreaState,
+        placeholder: &str,
+        focused: bool,
+    ) -> bool {
+        let c = self.theme.colors;
+        let hov = self.is_hovered(r);
+        let bg = if focused {
+            c.bg_canvas
+        } else if hov {
+            c.bg_hover.with_alpha(0.55)
+        } else {
+            c.bg_subtle
+        };
+        self.canvas.fill_rounded_rect(r, self.theme.radius.md, bg);
+        self.canvas.stroke_rounded_rect(
+            r,
+            self.theme.radius.md,
+            1.0,
+            if focused { c.accent } else { c.border_strong },
+        );
+
+        let inner = r.inset_xy(10.0, 8.0);
+        self.canvas.push_clip(inner);
+        let lh = self.canvas.line_height(TextStyle::BodySingleLine);
+
+        if state.text.is_empty() {
+            if focused {
+                self.canvas.fill_rect(
+                    Rect::new(inner.x, inner.y + 1.0, 1.5, lh - 2.0),
+                    c.accent,
+                );
+            }
+            self.canvas.draw_text(
+                placeholder,
+                Rect::new(inner.x + 4.0, inner.y, (inner.w - 4.0).max(0.0), lh),
+                TextStyle::BodySingleLine,
+                TextAlign::Left,
+                true,
+                c.text_muted,
+            );
+        } else {
+            let max_w = (inner.w - 4.0).max(24.0);
+            let lines = self
+                .canvas
+                .layout_wrapped_lines(&state.text, TextStyle::BodySingleLine, max_w);
+
+            // Locate cursor (line index, byte offset in that line) by walking wrapped lines
+            let cur_byte = state.cursor.min(state.text.len());
+            let mut cursor_line = lines.len().saturating_sub(1);
+            let mut cursor_col_text = lines.last().map(|s| s.as_str()).unwrap_or("");
+            let mut consumed = 0usize;
+            for (li, line) in lines.iter().enumerate() {
+                let start = consumed;
+                let end = (start + line.len()).min(state.text.len());
+                if cur_byte >= start && cur_byte <= end {
+                    cursor_line = li;
+                    let rel = cur_byte - start;
+                    cursor_col_text = if line.is_char_boundary(rel) {
+                        &line[..rel]
+                    } else {
+                        line.as_str()
+                    };
+                    break;
+                }
+                consumed = end;
+                if consumed < state.text.len() && state.text.as_bytes()[consumed] == b'\n' {
+                    consumed += 1;
+                } else {
+                    while consumed < state.text.len() && state.text.as_bytes()[consumed] == b' ' {
+                        if cur_byte <= consumed {
+                            break;
+                        }
+                        consumed += 1;
+                    }
+                }
+            }
+
+            let total_h = (lines.len() as f32) * lh;
+            let cursor_y = (cursor_line as f32) * lh;
+            if cursor_y < state.scroll_y {
+                state.scroll_y = cursor_y;
+            } else if cursor_y + lh > state.scroll_y + inner.h {
+                state.scroll_y = (cursor_y + lh - inner.h).max(0.0);
+            }
+            state.scroll_y = state.scroll_y.clamp(0.0, (total_h - inner.h).max(0.0));
+
+            let has_sel_all = state.is_all_selected();
+            for (li, line) in lines.iter().enumerate() {
+                let y = inner.y + (li as f32) * lh - state.scroll_y;
+                if y + lh < inner.y || y > inner.bottom() {
+                    continue;
+                }
+                if has_sel_all && !line.is_empty() {
+                    let (lw, _) = self.canvas.measure_text(line, TextStyle::BodySingleLine);
+                    self.canvas.fill_rounded_rect(
+                        Rect::new(inner.x, y + 1.0, lw.min(inner.w), lh - 2.0),
+                        2.0,
+                        c.accent.with_alpha(0.28),
+                    );
+                }
+                self.canvas.draw_text(
+                    line,
+                    Rect::new(inner.x, y, inner.w, lh),
+                    TextStyle::BodySingleLine,
+                    TextAlign::Left,
+                    true,
+                    c.text_primary,
+                );
+            }
+
+            if focused {
+                let (cx, _) = self
+                    .canvas
+                    .measure_text(cursor_col_text, TextStyle::BodySingleLine);
+                let cy = inner.y + (cursor_line as f32) * lh - state.scroll_y;
+                self.canvas.fill_rect(
+                    Rect::new((inner.x + cx).min(inner.right() - 2.0), cy + 1.0, 1.5, lh - 2.0),
+                    c.accent,
+                );
+            }
+        }
+        self.canvas.pop_clip();
+        self.clicked(r)
+    }
+}
+
+/// Outcome of handling a key event in `TextAreaState`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAreaAction {
+    None,
+    Changed,
+    Submit,
+}
+
+/// Editable multiline text state with UTF-8 cursor, select-all, and OS clipboard support.
+#[derive(Debug, Clone, Default)]
+pub struct TextAreaState {
+    pub text: String,
+    pub cursor: usize,
+    pub select_all: bool,
+    pub scroll_y: f32,
+}
+
+impl TextAreaState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.cursor = 0;
+        self.select_all = false;
+        self.scroll_y = 0.0;
+    }
+
+    pub fn set_text(&mut self, s: impl Into<String>) {
+        self.text = s.into();
+        self.cursor = self.text.len();
+        self.select_all = false;
+        self.scroll_y = 0.0;
+    }
+
+    pub fn is_all_selected(&self) -> bool {
+        self.select_all && !self.text.is_empty()
+    }
+
+    fn clamp_cursor(&mut self) {
+        let mut c = self.cursor.min(self.text.len());
+        while c > 0 && !self.text.is_char_boundary(c) {
+            c -= 1;
+        }
+        self.cursor = c;
+    }
+
+    fn prev_char_boundary(&self, pos: usize) -> usize {
+        if pos == 0 {
+            return 0;
+        }
+        let mut p = pos.min(self.text.len()) - 1;
+        while p > 0 && !self.text.is_char_boundary(p) {
+            p -= 1;
+        }
+        p
+    }
+
+    fn next_char_boundary(&self, pos: usize) -> usize {
+        if pos >= self.text.len() {
+            return self.text.len();
+        }
+        let mut p = pos + 1;
+        while p < self.text.len() && !self.text.is_char_boundary(p) {
+            p += 1;
+        }
+        p
+    }
+
+    pub fn insert_char(&mut self, ch: char) {
+        if ch.is_control() && ch != '\n' {
+            return;
+        }
+        if self.select_all {
+            self.text.clear();
+            self.cursor = 0;
+            self.select_all = false;
+        }
+        self.clamp_cursor();
+        self.text.insert(self.cursor, ch);
+        self.cursor += ch.len_utf8();
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        let cleaned = s.replace("\r\n", "\n").replace('\r', "\n");
+        if cleaned.is_empty() {
+            return;
+        }
+        if self.select_all {
+            self.text.clear();
+            self.cursor = 0;
+            self.select_all = false;
+        }
+        self.clamp_cursor();
+        self.text.insert_str(self.cursor, &cleaned);
+        self.cursor += cleaned.len();
+    }
+
+    /// Processes a key event (`vk` + `KeyMods`).
+    /// Enter submits; Shift+Enter inserts a newline; Ctrl+A/C/X/V/U/K work with OS clipboard.
+    pub fn handle_key(&mut self, vk: u32, mods: crate::app::KeyMods) -> TextAreaAction {
+        self.clamp_cursor();
+        if mods.ctrl {
+            match vk {
+                0x41 => {
+                    // Ctrl+A
+                    if !self.text.is_empty() {
+                        self.select_all = true;
+                        self.cursor = self.text.len();
+                    }
+                    return TextAreaAction::None;
+                }
+                0x43 => {
+                    // Ctrl+C
+                    if !self.text.is_empty() {
+                        crate::clipboard::set_text(&self.text);
+                    }
+                    return TextAreaAction::None;
+                }
+                0x58 => {
+                    // Ctrl+X
+                    if !self.text.is_empty() {
+                        crate::clipboard::set_text(&self.text);
+                        self.clear();
+                        return TextAreaAction::Changed;
+                    }
+                    return TextAreaAction::None;
+                }
+                0x56 => {
+                    // Ctrl+V
+                    if let Some(clip) = crate::clipboard::get_text() {
+                        self.insert_str(&clip);
+                        return TextAreaAction::Changed;
+                    }
+                    return TextAreaAction::None;
+                }
+                0x55 => {
+                    // Ctrl+U clear before cursor
+                    if self.cursor > 0 {
+                        self.text.drain(..self.cursor);
+                        self.cursor = 0;
+                        self.select_all = false;
+                        return TextAreaAction::Changed;
+                    }
+                    return TextAreaAction::None;
+                }
+                0x4B => {
+                    // Ctrl+K clear after cursor
+                    if self.cursor < self.text.len() {
+                        self.text.truncate(self.cursor);
+                        self.select_all = false;
+                        return TextAreaAction::Changed;
+                    }
+                    return TextAreaAction::None;
+                }
+                _ => return TextAreaAction::None,
+            }
+        }
+
+        match vk {
+            0x0D => {
+                // Enter
+                if mods.shift {
+                    self.insert_char('\n');
+                    TextAreaAction::Changed
+                } else {
+                    self.select_all = false;
+                    TextAreaAction::Submit
+                }
+            }
+            0x08 => {
+                // Backspace
+                if self.select_all {
+                    self.clear();
+                    return TextAreaAction::Changed;
+                }
+                if self.cursor > 0 {
+                    let prev = self.prev_char_boundary(self.cursor);
+                    self.text.drain(prev..self.cursor);
+                    self.cursor = prev;
+                    return TextAreaAction::Changed;
+                }
+                TextAreaAction::None
+            }
+            0x2E => {
+                // Delete
+                if self.select_all {
+                    self.clear();
+                    return TextAreaAction::Changed;
+                }
+                if self.cursor < self.text.len() {
+                    let next = self.next_char_boundary(self.cursor);
+                    self.text.drain(self.cursor..next);
+                    return TextAreaAction::Changed;
+                }
+                TextAreaAction::None
+            }
+            0x25 => {
+                // Left
+                self.select_all = false;
+                self.cursor = self.prev_char_boundary(self.cursor);
+                TextAreaAction::None
+            }
+            0x27 => {
+                // Right
+                self.select_all = false;
+                self.cursor = self.next_char_boundary(self.cursor);
+                TextAreaAction::None
+            }
+            0x24 => {
+                // Home
+                self.select_all = false;
+                self.cursor = 0;
+                TextAreaAction::None
+            }
+            0x23 => {
+                // End
+                self.select_all = false;
+                self.cursor = self.text.len();
+                TextAreaAction::None
+            }
+            _ => TextAreaAction::None,
+        }
     }
 }
