@@ -1148,24 +1148,59 @@ impl<'a> Ui<'a> {
         placeholder: &str,
         focused: bool,
     ) -> bool {
-        let c = self.theme.colors;
-        let hov = self.is_hovered(r);
-        let bg = if focused {
-            c.bg_canvas
-        } else if hov {
-            c.bg_hover.with_alpha(0.55)
-        } else {
-            c.bg_subtle
-        };
-        self.canvas.fill_rounded_rect(r, self.theme.radius.md, bg);
-        self.canvas.stroke_rounded_rect(
-            r,
-            self.theme.radius.md,
-            1.0,
-            if focused { c.accent } else { c.border_strong },
-        );
+        self.text_area_styled(r, state, placeholder, focused, true)
+    }
 
-        let inner = r.inset_xy(10.0, 8.0);
+    /// Frameless multiline text area for embedding seamlessly inside an elevated composer card (no double border).
+    pub fn text_area_frameless(
+        &mut self,
+        r: Rect,
+        state: &mut TextAreaState,
+        placeholder: &str,
+        focused: bool,
+    ) -> bool {
+        self.text_area_styled(r, state, placeholder, focused, false)
+    }
+
+    fn text_area_styled(
+        &mut self,
+        r: Rect,
+        state: &mut TextAreaState,
+        placeholder: &str,
+        focused: bool,
+        draw_frame: bool,
+    ) -> bool {
+        let c = self.theme.colors;
+        if draw_frame {
+            let hov = self.is_hovered(r);
+            let bg = if focused {
+                c.bg_canvas
+            } else if hov {
+                c.bg_hover.with_alpha(0.55)
+            } else {
+                c.bg_subtle
+            };
+            self.canvas.fill_rounded_rect(r, self.theme.radius.md, bg);
+            self.canvas.stroke_rounded_rect(
+                r,
+                self.theme.radius.md,
+                1.0,
+                if focused { c.accent } else { c.border_strong },
+            );
+            if focused {
+                self.canvas.fill_rect(
+                    Rect::new(r.x + 1.0, r.bottom() - 2.0, (r.w - 2.0).max(0.0), 2.0),
+                    c.accent,
+                );
+            }
+            self.apply_reveal(r, self.theme.radius.md, hov, hov && self.input.mouse_down);
+        }
+
+        let inner = if draw_frame {
+            r.inset_xy(10.0, 8.0)
+        } else {
+            r.inset_xy(4.0, 4.0)
+        };
         self.canvas.push_clip(inner);
         let lh = self.canvas.line_height(TextStyle::BodySingleLine);
 
